@@ -50,3 +50,11 @@ Once 046 is applied, rolling back to older code is unsafe (triggers and CHECKs n
 ## Apply
 1. Back up the database. 2. Unzip over the repo root (51 files, some replaced and some new; deletes nothing). 3. Commit and push to a STAGING environment first.
 4. After deploy, as admin: Financial Operations > Reports > Confirm chart of accounts.
+
+## Incident 2026-11-27 (first deploy attempt) and fix
+Railway log: migration 1700000000046 failed with "value too long for type character varying(20)" on the permissions INSERT.
+Cause: permissions.action is VARCHAR(20) with a CHECK allow-list (migration 038); my new actions ('manage_field_collections', 'confirm', 'transfer', 'reconcile', 'report', 'confirm_remittance') broke both.
+Fix: actions now use existing verbs (approve/create/manage/view); the permission code (what the app checks) is unchanged.
+Also fixed: finance_core.confirm_accounts and finance_core.approve_journal are now granted to admin/superadmin (they were created but not granted).
+The migration runs in one transaction, so the failed attempt changed nothing. All earlier steps (columns, unique indexes, triggers) passed on the real production schema before the final insert failed.
+Each new permission row was checked against the length and allow-list rules by script. Not yet re-run on a real database.

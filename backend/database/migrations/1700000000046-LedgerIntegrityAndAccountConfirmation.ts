@@ -324,16 +324,18 @@ export class LedgerIntegrityAndAccountConfirmation1700000000046 implements Migra
     `);
 
     // ── Permissions for the new capabilities (additive) ────────────────────
+    // permissions.action is VARCHAR(20) with a CHECK allow-list (migration 038), so `action` uses an existing verb;
+    // the permission `code` (what the application checks) carries the specific capability.
     await q.query(`
       INSERT INTO permissions (code, name, resource, action, description, tenant_id)
       VALUES
-        ('finance_core.confirm_accounts', 'Confirm chart of accounts', 'finance_core', 'confirm', 'Accountant sign-off on the chart of accounts (D1)', NULL),
+        ('finance_core.confirm_accounts', 'Confirm chart of accounts', 'finance_core', 'approve', 'Accountant sign-off on the chart of accounts (D1)', NULL),
         ('finance_core.approve_journal',  'Approve journals',          'finance_core', 'approve', 'Approve a draft journal (second person)', NULL),
-        ('financial_operations.transfer',                'Transfers',                 'financial_operations', 'transfer', 'Create cash/bank transfers', NULL),
-        ('financial_operations.manage_field_collections','Field collections',         'financial_operations', 'manage_field_collections', 'Record field collections and remittance batches', NULL),
-        ('financial_operations.confirm_remittance',      'Confirm remittance',        'financial_operations', 'confirm_remittance', 'Confirm the cash actually received from an officer', NULL),
-        ('financial_operations.reconcile',               'Reconcile',                 'financial_operations', 'reconcile', 'Run financial reconciliation', NULL),
-        ('financial_operations.report',                  'Financial reports',         'financial_operations', 'report', 'View financial operations reports', NULL)
+        ('financial_operations.transfer',                'Transfers',                 'financial_operations', 'create', 'Create cash/bank transfers', NULL),
+        ('financial_operations.manage_field_collections','Field collections',         'financial_operations', 'manage', 'Record field collections and remittance batches', NULL),
+        ('financial_operations.confirm_remittance',      'Confirm remittance',        'financial_operations', 'approve', 'Confirm the cash actually received from an officer', NULL),
+        ('financial_operations.reconcile',               'Reconcile',                 'financial_operations', 'manage', 'Run financial reconciliation', NULL),
+        ('financial_operations.report',                  'Financial reports',         'financial_operations', 'view', 'View financial operations reports', NULL)
       ON CONFLICT DO NOTHING
     `);
     await q.query(`
@@ -342,7 +344,7 @@ export class LedgerIntegrityAndAccountConfirmation1700000000046 implements Migra
         FROM roles r
         CROSS JOIN permissions p
        WHERE lower(r.name) IN ('admin', 'superadmin')
-         AND p.code IN ('financial_operations.transfer','financial_operations.manage_field_collections',
+         AND p.code IN ('finance_core.confirm_accounts','finance_core.approve_journal','financial_operations.transfer','financial_operations.manage_field_collections',
                         'financial_operations.confirm_remittance','financial_operations.reconcile','financial_operations.report')
          AND NOT EXISTS (
            SELECT 1 FROM role_permissions rp
