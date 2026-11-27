@@ -262,7 +262,7 @@ export class SchedulesService {
   }
 
   // ── Get all alerts ────────────────────────────────────────────────────────
-  async getAlerts(filters: { type?: string; severity?: string; unreadOnly?: boolean } = {}) {
+  async getAlerts(filters: { type?: string; severity?: string; unreadOnly?: boolean } = {}, tenantId?: number) {
     let q = `
       SELECT a.*,
              l.loan_number, l.balance,
@@ -273,6 +273,12 @@ export class SchedulesService {
        WHERE a.is_resolved = false
     `;
     const params: any[] = [];
+
+    // Tenant scope: an alert belongs to the tenant that owns its loan.
+    if (tenantId != null) {
+      params.push(tenantId);
+      q += ` AND l.tenant_id = $${params.length}`;
+    }
 
     if (filters.type) {
       params.push(filters.type);
@@ -294,17 +300,20 @@ export class SchedulesService {
     }));
   }
 
-      async getAlertSummary() {
+  async getAlertSummary(tenantId?: number) {
     const [row] = await this.alertRepo.manager.query(
       `SELECT
-         COUNT(*)                                   AS total,
-         COUNT(*) FILTER (WHERE is_read = false)    AS unread,
-         COUNT(*) FILTER (WHERE alert_type = 'OVERDUE')   AS overdue,
-         COUNT(*) FILTER (WHERE alert_type = 'DUE_TODAY') AS due_today,
-         COUNT(*) FILTER (WHERE severity   = 'critical')  AS critical,
-         COALESCE(SUM(amount_due), 0)               AS total_at_risk
-       FROM loan_alerts
-       WHERE is_resolved = false`,
+         COUNT(*)                                     AS total,
+         COUNT(*) FILTER (WHERE a.is_read = false)    AS unread,
+         COUNT(*) FILTER (WHERE a.alert_type = 'OVERDUE')   AS overdue,
+         COUNT(*) FILTER (WHERE a.alert_type = 'DUE_TODAY') AS due_today,
+         COUNT(*) FILTER (WHERE a.severity   = 'critical')  AS critical,
+         COALESCE(SUM(a.amount_due), 0)               AS total_at_risk
+       FROM loan_alerts a
+       JOIN loans l ON l.id = a.loan_id
+       WHERE a.is_resolved = false
+         AND ($1::int IS NULL OR l.tenant_id = $1)`,
+      [tenantId ?? null],
     );
     return {
       total:       Number(row?.total || 0),
@@ -316,17 +325,40 @@ export class SchedulesService {
     };
   }
 
-  async markAlertRead(id: number) {
+  /** Throws NotFound unless the alert exists and (when a tenant is given) its loan belongs to that tenant. */
+  private async assertAlertInScope(id: number, tenantId?: number): Promise<void> {
+    const rows = await this.alertRepo.manager.query(
+      `SELECT a.id
+         FROM loan_alerts a
+         JOIN loans l ON l.id = a.loan_id
+        WHERE a.id = $1
+          AND ($2::int IS NULL OR l.tenant_id = $2)`,
+      [id, tenantId ?? null],
+    );
+    if (!rows.length) throw new NotFoundException(`Alert ${id} not found`);
+  }
+
+  async markAlertRead(id: number, tenantId?: number) {
+    await this.assertAlertInScope(id, tenantId);
     await this.alertRepo.update(id, { isRead: true });
     return { success: true };
   }
 
-  async markAllRead() {
-    await this.alertRepo.update({ isRead: false }, { isRead: true });
+  async markAllRead(tenantId?: number) {
+    await this.alertRepo.manager.query(
+      `UPDATE loan_alerts a
+          SET is_read = true
+         FROM loans l
+        WHERE l.id = a.loan_id
+          AND a.is_read = false
+          AND ($1::int IS NULL OR l.tenant_id = $1)`,
+      [tenantId ?? null],
+    );
     return { success: true };
   }
 
-  async resolveAlert(id: number, resolvedBy: string) {
+  async resolveAlert(id: number, resolvedBy: string, tenantId?: number) {
+    await this.assertAlertInScope(id, tenantId);
     await this.alertRepo.update(id, { isResolved: true, resolvedAt: new Date(), resolvedBy });
     return { success: true };
   }

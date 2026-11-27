@@ -1,6 +1,6 @@
 import { Injectable, BadRequestException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, EntityManager, Repository } from 'typeorm';
 import { Bike, BikeStatus } from './entities/bike.entity';
 import { BikeStatusHistory } from './entities/bike-status-history.entity';
 
@@ -8,7 +8,7 @@ const ALLOWED: Record<string, string[]> = {
   AVAILABLE: ['RESERVED', 'MAINTENANCE', 'SOLD'],
   RESERVED: ['AVAILABLE', 'LOANED'],
   LOANED: ['RECOVERY_PENDING', 'AVAILABLE'],
-  RECOVERY_PENDING: ['RECOVERED'],
+  RECOVERY_PENDING: ['RECOVERED', 'LOANED'],
   RECOVERED: ['UNDER_INSPECTION', 'UNDER_REPAIR', 'RECOVERY_CLEARED'],
   UNDER_INSPECTION: ['UNDER_REPAIR', 'RECOVERY_CLEARED'],
   UNDER_REPAIR: ['RECOVERY_CLEARED'],
@@ -35,8 +35,10 @@ export class BikeStatusService {
     reason?: string;
     referenceType?: string;
     referenceId?: number;
-  }): Promise<Bike> {
-    return this.dataSource.transaction(async (manager) => {
+  }, outer?: EntityManager): Promise<Bike> {
+    const run = <T,>(fn: (m: EntityManager) => Promise<T>): Promise<T> =>
+      outer ? fn(outer) : this.dataSource.transaction(fn);
+    return run(async (manager) => {
       const bike = await manager
         .createQueryBuilder(Bike, 'b')
         .setLock('pessimistic_write')

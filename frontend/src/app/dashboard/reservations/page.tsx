@@ -3,15 +3,12 @@ import { useCallback, useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import { Loader2, Plus, RefreshCw } from 'lucide-react';
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
-const getH = () => {
-  const t = typeof window !== 'undefined' ? localStorage.getItem('access_token') : '';
-  return { 'Content-Type': 'application/json', ...(t ? { Authorization: `Bearer ${t}` } : {}) };
-};
-const fmt = (n: any) => `UGX ${Number(n || 0).toLocaleString()}`;
+import { api, askText, errMsg, fmtUGX as fmt } from '@/features/finops/api';
+
+interface Reservation { id: number; status: string; clientId: number; agreedPrice: number | string; bikeId: number | null; loanId: number | null }
 
 export default function ReservationsPage() {
-  const [rows, setRows] = useState<any[]>([]);
+  const [rows, setRows] = useState<Reservation[]>([]);
   const [loading, setLoading] = useState(true);
   const [showCreate, setShowCreate] = useState(false);
   const [form, setForm] = useState({ clientId: '', agreedPrice: '', depositRequired: '', notes: '' });
@@ -22,10 +19,8 @@ export default function ReservationsPage() {
 
   const load = useCallback(async () => {
     setLoading(true);
-    try {
-      const r = await fetch(`${API_URL}/reservations`, { headers: getH() });
-      if (r.ok) setRows(await r.json());
-    } catch { toast.error('Failed to load reservations'); }
+    try { setRows(await api<Reservation[]>('/reservations')); }
+    catch (e) { toast.error(errMsg(e)); }
     finally { setLoading(false); }
   }, []);
 
@@ -35,38 +30,44 @@ export default function ReservationsPage() {
     e.preventDefault();
     setSaving(true);
     try {
-      const res = await fetch(`${API_URL}/reservations`, {
-        method: 'POST', headers: getH(),
-        body: JSON.stringify({
+      await api('/reservations', {
+        method: 'POST',
+        body: {
           clientId: Number(form.clientId),
           agreedPrice: Number(form.agreedPrice),
           depositRequired: form.depositRequired ? Number(form.depositRequired) : 0,
           notes: form.notes || undefined,
-        }),
+        },
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.message || 'Failed');
       toast.success('Reservation created');
       setShowCreate(false);
       setForm({ clientId: '', agreedPrice: '', depositRequired: '', notes: '' });
       load();
-    } catch (err: any) { toast.error(err.message || 'Failed'); }
+    } catch (e) { toast.error(errMsg(e)); }
     finally { setSaving(false); }
   };
 
-  const postAction = async (id: number, path: string, body: any, okMsg: string) => {
+  const postAction = async (id: number, path: string, body: Record<string, unknown>, okMsg: string) => {
     setSaving(true);
     try {
-      const res = await fetch(`${API_URL}/reservations/${id}/${path}`, {
-        method: 'POST', headers: getH(), body: JSON.stringify(body),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.message || data.error || 'Failed');
+      await api(`/reservations/${id}/${path}`, { method: 'POST', body });
       toast.success(okMsg);
       setActionId(null);
       load();
-    } catch (err: any) { toast.error(err.message || 'Failed'); }
+    } catch (e) { toast.error(errMsg(e)); }
     finally { setSaving(false); }
+  };
+
+  const cancelRes = (id: number) => {
+    const reason = askText('Reason for cancelling this reservation (deposits are released, not forfeited)', 10);
+    if (reason) postAction(id, 'cancel', { reason }, 'Cancelled');
+  };
+
+  const handover = (id: number) => {
+    const acknowledgement = askText('Handover acknowledgement (who received the bike, condition)', 5);
+    if (!acknowledgement) return;
+    const handoverDate = window.prompt('Handover date YYYY-MM-DD (leave empty for today)')?.trim();
+    postAction(id, 'handover', { acknowledgement, handoverDate: handoverDate || undefined }, 'Handed over and activated');
   };
 
   return (
@@ -87,7 +88,8 @@ export default function ReservationsPage() {
 
         {showCreate && (
           <form onSubmit={create} className="bg-bv-surface rounded-2xl border border-bv-border p-5 mb-6 space-y-3 max-w-md">
-            <input required type="number" placeholder="Client ID" value={form.clientId}
+            <label htmlFor="res-client" className="text-xs text-bv-meta">Client ID</label>
+            <input id="res-client" required type="number" placeholder="Client ID" value={form.clientId}
               onChange={(e) => setForm({ ...form, clientId: e.target.value })}
               className="w-full rounded-xl border border-bv-border px-3 py-2 text-sm" />
             <input required type="number" placeholder="Agreed price" value={form.agreedPrice}
@@ -118,13 +120,13 @@ export default function ReservationsPage() {
                   <div>
                     <span className="font-bold text-bv-text">#{r.id}</span>
                     <span className="ml-2 text-xs font-bold px-2 py-0.5 rounded-lg bg-bv-hover">{r.status}</span>
-                    <p className="text-sm text-bv-muted mt-1">Client {r.clientId ?? r.client_id} · Price {fmt(r.agreedPrice ?? r.agreed_price)} · Bike {r.bikeId ?? r.bike_id ?? '—'} · Loan {r.loanId ?? r.loan_id ?? '—'}</p>
+                    <p className="text-sm text-bv-muted mt-1">Client {r.clientId} · Price {fmt(r.agreedPrice)} · Bike {r.bikeId ?? '—'} · Loan {r.loanId ?? '—'}</p>
                   </div>
                   {r.status !== 'HANDED_OVER' && r.status !== 'CANCELLED' && (
                     <div className="flex flex-wrap gap-2">
                       <button onClick={() => setActionId(actionId === r.id ? null : r.id)}
                         className="px-3 py-1.5 rounded-lg border border-bv-border text-xs font-bold">Actions</button>
-                      <button onClick={() => postAction(r.id, 'cancel', { reason: 'Cancelled from UI' }, 'Cancelled')}
+                      <button onClick={() => cancelRes(r.id)}
                         className="px-3 py-1.5 rounded-lg text-xs font-bold text-bv-danger border border-red-200">Cancel</button>
                     </div>
                   )}
@@ -145,7 +147,7 @@ export default function ReservationsPage() {
                       <button disabled={saving} onClick={() => postAction(r.id, 'allocate-bike', { bikeId: Number(bikeId) }, 'Bike allocated')}
                         className="mt-1 px-2 py-1 rounded-lg bg-bv-accent text-white text-xs font-bold">Allocate bike</button>
                     </div>
-                    <button disabled={saving} onClick={() => postAction(r.id, 'handover', {}, 'Handed over & activated')}
+                    <button disabled={saving} onClick={() => handover(r.id)}
                       className="px-3 py-2 rounded-lg bg-emerald-600 text-white text-xs font-bold">Handover & Activate</button>
                   </div>
                 )}

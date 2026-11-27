@@ -1,3 +1,4 @@
+import { ColumnNumericTransformer } from '../../../common/utils/numeric.transformer';
 import {
   Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateColumn, Index,
 } from 'typeorm';
@@ -31,6 +32,13 @@ export class RecoveryCase {
   @Column({ name: 'closed_at', type: 'timestamptz', nullable: true }) closedAt: Date | null;
   @Column({ name: 'closed_by_id', nullable: true }) closedById: number | null;
   @Column({ name: 'close_reason', type: 'text', nullable: true }) closeReason: string | null;
+  @Column({ name: 'balance_at_open', type: 'decimal', precision: 15, scale: 2, nullable: true, transformer: new ColumnNumericTransformer() }) balanceAtOpen: number | null;
+  @Column({ name: 'penalties_at_open', type: 'decimal', precision: 15, scale: 2, nullable: true, transformer: new ColumnNumericTransformer() }) penaltiesAtOpen: number | null;
+  @Column({ name: 'arrears_at_open', type: 'decimal', precision: 15, scale: 2, nullable: true, transformer: new ColumnNumericTransformer() }) arrearsAtOpen: number | null;
+  @Column({ name: 'custody_at', type: 'timestamptz', nullable: true }) custodyAt: Date | null;
+  @Column({ name: 'custody_by_id', nullable: true }) custodyById: number | null;
+  @Column({ name: 'released_to_stock_at', type: 'timestamptz', nullable: true }) releasedToStockAt: Date | null;
+  @Column({ name: 'released_to_stock_by_id', nullable: true }) releasedToStockById: number | null;
   @Column({ type: 'text', nullable: true }) notes: string | null;
   @CreateDateColumn({ name: 'created_at' }) createdAt: Date;
   @UpdateDateColumn({ name: 'updated_at' }) updatedAt: Date;

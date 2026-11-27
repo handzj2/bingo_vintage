@@ -8,8 +8,8 @@ import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import toast from 'react-hot-toast';
 import LoanCorrectionPanel, { type CorrectionRequest } from '@/components/loans/LoanCorrectionPanel';
+import { normalizeLoanSchedule, type LoanScheduleView } from '@/features/schedules/schedule.mapper';
 import { normalizeLoan, loanDataProblems, type LoanDetail, type LoanKind } from '@/features/loans/loan.mapper';
-import { normalizeLoanSchedule } from '@/features/schedules/schedule.mapper';
 import {
   ChevronLeft, Loader2, AlertTriangle, CheckCircle2, Clock,
   User, Phone, Mail, Calendar, DollarSign, Bike, Banknote,
@@ -59,7 +59,7 @@ export default function LoanDetailPage() {
 
   const [correctionRequest, setCorrectionRequest] = useState<CorrectionRequest | null>(null);
   const [loan, setLoan]               = useState<LoanDetail | null>(null);
-  const [sched, setSched]             = useState<any>(null);
+  const [sched, setSched]             = useState<LoanScheduleView | null>(null);
   const [loading, setLoading]         = useState(true);
   const [err, setErr]                 = useState('');
   const [approverName, setApproverName] = useState<string>('');
@@ -98,8 +98,7 @@ export default function LoanDetailPage() {
       setLoan(currentLoan);
 
       if (schedRes?.ok) {
-        const rawSched = await schedRes.json();
-        setSched(normalizeLoanSchedule(rawSched));
+        setSched(normalizeLoanSchedule(await schedRes.json()));
       }
 
       // Fetch approver username
@@ -499,7 +498,7 @@ export default function LoanDetailPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-50">
-                  {schedules.map((s: any) => {
+                  {schedules.map((s) => {
                     const cfg = SCHED_STATUS[s.status] || SCHED_STATUS.PENDING;
                     return (
                       <tr key={s.id} className="hover:bg-bv-hover">
@@ -522,13 +521,13 @@ export default function LoanDetailPage() {
               </table>
             </div>
 
-            {(sched?.schedules?.length || 0) > 6 && (
+            {(sched?.schedules.length || 0) > 6 && (
               <div className="px-5 py-3 bg-bv-hover border-t border-bv-border text-center">
                 <Link
                   href={`/dashboard/schedules/${id}`}
                   className="text-sm font-bold text-bv-accent hover:text-bv-accent"
                 >
-                  View all {sched.schedules.length} instalments →
+                  View all {sched?.schedules.length} instalments →
                 </Link>
               </div>
             )}

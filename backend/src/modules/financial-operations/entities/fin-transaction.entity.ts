@@ -45,6 +45,11 @@ export class FinTransaction {
   @Column({ name: 'from_account_id', nullable: true }) fromAccountId: number | null;
   @Column({ name: 'to_account_id', nullable: true }) toAccountId: number | null;
   @Column({ name: 'journal_id', nullable: true }) journalId: number | null;
+  @Column({ name: 'deposit_id', nullable: true }) depositId: number | null;
+  @Column({ name: 'from_drawer_id', nullable: true }) fromDrawerId: number | null;
+  @Column({ name: 'to_drawer_id', nullable: true }) toDrawerId: number | null;
+  @Column({ name: 'field_collection_id', nullable: true }) fieldCollectionId: number | null;
+  @Column({ name: 'remittance_id', nullable: true }) remittanceId: number | null;
   @Column({ length: 64 }) reference: string;
   @Column({ name: 'idempotency_key', length: 128 }) idempotencyKey: string;
   @Column({ type: 'text', nullable: true }) description: string | null;

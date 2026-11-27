@@ -44,8 +44,8 @@ export class BikesController {
   }
 
   @Get(':id')
-  async findOne(@Param('id', ParseIntPipe) id: number) {
-    return await this.bikesService.findOne(id);
+  async findOne(@Param('id', ParseIntPipe) id: number, @Request() req: AuthRequest) {
+    return await this.bikesService.findOne(id, req.user?.tenantId);
   }
 
   @Patch(':id')
@@ -69,7 +69,7 @@ export class BikesController {
 
   @Patch(':id/maintenance')
   @Roles('admin', 'manager')
-  async setMaintenance(@Param('id', ParseIntPipe) id: number) {
-    return await this.bikesService.setMaintenance(id);
+  async setMaintenance(@Param('id', ParseIntPipe) id: number, @Request() req: AuthRequest) {
+    return await this.bikesService.setMaintenance(id, req.user?.tenantId);
   }
 }

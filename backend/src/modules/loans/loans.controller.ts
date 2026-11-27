@@ -396,7 +396,7 @@ export class LoansController {
     try {
       let bikePrice: number;
       if (bikeLoanDto.bike_id) {
-        const bike = await this.bikesService.findOne(bikeLoanDto.bike_id);
+        const bike = await this.bikesService.findOne(bikeLoanDto.bike_id, req.user?.tenantId);
         if (!bike) throw new BadRequestException('Bike not found');
         bikePrice = Number(bike.sale_price || bike.price || 0);
       } else {

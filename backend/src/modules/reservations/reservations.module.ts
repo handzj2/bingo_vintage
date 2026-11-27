@@ -7,12 +7,14 @@ import { Bike } from '../bikes/entities/bike.entity';
 import { ReservationsService } from './reservations.service';
 import { ReservationsController } from './reservations.controller';
 import { BikesModule } from '../bikes/bikes.module';
+import { LoansModule } from '../loans/loans.module';
 import { AuditModule } from '../audit/audit.module';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([Reservation, Handover, Loan, Bike]),
     BikesModule,
+    LoansModule,
     AuditModule,
   ],
   providers: [ReservationsService],

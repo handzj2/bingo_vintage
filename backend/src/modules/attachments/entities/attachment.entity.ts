@@ -46,6 +46,19 @@ export class Attachment {
   @Column({ type: 'text', nullable: true })
   description: string | null;
 
+  /** The file bytes. Never selected by default; only the download path asks for it. */
+  @Column({ type: 'bytea', nullable: true, select: false })
+  content: Buffer | null;
+
+  @Column({ type: 'char', length: 64, nullable: true })
+  sha256: string | null;
+
+  @Column({ name: 'removed_at', type: 'timestamptz', nullable: true })
+  removedAt: Date | null;
+
+  @Column({ name: 'removed_by_id', nullable: true })
+  removedById: number | null;
+
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;
 }

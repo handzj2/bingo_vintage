@@ -29,8 +29,8 @@ export class BikesService {
     return this.bikeRepo.find({ where, order: { created_at: 'DESC' } });
   }
 
-  async findOne(id: number) {
-    const bike = await this.bikeRepo.findOneBy({ id });
+  async findOne(id: number, tenantId?: number) {
+    const bike = await this.bikeRepo.findOne({ where: tenantId != null ? { id, tenantId } : { id } });
     if (!bike) throw new NotFoundException(`Bike with ID ${id} not found`);
     return bike;
   }
@@ -44,7 +44,7 @@ export class BikesService {
     // Phase 2: assertRole() replaces raw user.role array check
     assertRole(user, ['admin', 'manager'], 'Only admin or manager can update bikes');
 
-    const bike = await this.findOne(id);
+    const bike = await this.findOne(id, user?.tenantId);
     // Never change status through this endpoint — use dedicated status endpoints
     delete (data as any).status;
     delete (data as any).assigned_client_id;
@@ -56,7 +56,7 @@ export class BikesService {
     // Phase 2: assertAdmin() replaces raw user.role check
     assertAdmin(user, 'Only admin can delete bikes');
 
-    const bike = await this.findOne(id);
+    const bike = await this.findOne(id, user?.tenantId);
     if (bike.status === BikeStatus.LOANED) {
       throw new BadRequestException(
         'Cannot delete a bike that is currently on loan. Settle the loan first.',
@@ -69,8 +69,8 @@ export class BikesService {
     };
   }
 
-  async setMaintenance(id: number) {
-    const bike = await this.findOne(id);
+  async setMaintenance(id: number, tenantId?: number) {
+    const bike = await this.findOne(id, tenantId);
     if (bike.status === BikeStatus.LOANED) {
       throw new BadRequestException('Cannot set a loaned bike to maintenance');
     }

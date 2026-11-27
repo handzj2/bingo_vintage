@@ -8,6 +8,7 @@ import { RemittanceBatch } from './entities/remittance-batch.entity';
 import { FinCategory } from './entities/fin-category.entity';
 import { FinAccount } from '../finance-core/entities/fin-account.entity';
 import { FinancialOperationsService } from './financial-operations.service';
+import { FinOpsReportsService } from './fin-ops-reports.service';
 import { FinancialOperationsController } from './financial-operations.controller';
 import { CashDrawersModule } from '../cash-drawers/cash-drawers.module';
 import { FinanceCoreModule } from '../finance-core/finance-core.module';
@@ -30,7 +31,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
     AuditModule,
     NotificationsModule,
   ],
-  providers: [FinancialOperationsService],
+  providers: [FinancialOperationsService, FinOpsReportsService],
   controllers: [FinancialOperationsController],
   exports: [FinancialOperationsService],
 })

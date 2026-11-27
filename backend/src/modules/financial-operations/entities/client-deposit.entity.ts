@@ -9,6 +9,7 @@ export enum DepositStatus {
   FULLY_ALLOCATED = 'FULLY_ALLOCATED',
   REFUNDED = 'REFUNDED',
   PARTIALLY_REFUNDED = 'PARTIALLY_REFUNDED',
+  REVERSED = 'REVERSED',
 }
 
 @Entity('client_deposits')

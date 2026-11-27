@@ -5,7 +5,7 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository }       from 'typeorm';
+import { Repository, EntityManager } from 'typeorm';
 import { Loan, LoanStatus } from './entities/loan.entity';
 import { Client }           from '../clients/entities/client.entity';
 import { LoanSchedule, ScheduleStatus } from '../schedules/entities/schedule.entity';
@@ -304,6 +304,7 @@ export class LoansService {
         const liveLoans = await em.createQueryBuilder(Loan, 'l')
           .where('l.bike_id = :bikeId', { bikeId: bike.id })
           .andWhere("l.status NOT IN ('CANCELLED','COMPLETED')")
+            .andWhere(`NOT EXISTS (SELECT 1 FROM recovery_cases rc WHERE rc.loan_id = l.id AND rc.status IN ('IN_CUSTODY','INSPECTED','SETTLEMENT_PREPARED','CLOSED'))`)
           .getCount();
         if (liveLoans > 0) {
           throw new BadRequestException('Bike is already attached to an active loan.');
@@ -342,6 +343,52 @@ export class LoansService {
       await this.persistSchedule(em, savedLoan, calculation.installments);
       return savedLoan;
     });
+  }
+
+
+  /**
+   * Activation after a physical handover (pre-delivery financing). Regenerates the repayment schedule from the
+   * handover date with the loan's own approved terms, so instalments start from delivery and not from when the
+   * paperwork was drawn up. Runs inside the caller's transaction.
+   *
+   * Refuses if any payment already exists (the schedule is then history), or if the regenerated schedule would not
+   * reproduce the approved total, which means the terms drifted and a person must look.
+   * Approval date, handover date and first due date remain separate facts and are returned for the record.
+   */
+  async activateForHandover(em: EntityManager, loan: Loan, handoverDate: Date): Promise<{ firstDueDate: string; installments: number }> {
+    const [{ count }] = await em.query(
+      `SELECT COUNT(*) AS count FROM payments WHERE loan_id = $1 AND status = 'COMPLETED'`, [loan.id],
+    );
+    if (Number(count) > 0) {
+      throw new BadRequestException(`Loan ${loan.loanNumber} already has payments, so its schedule cannot be regenerated at handover`);
+    }
+    const newEnd = calculateLoanEndDate({ startDate: handoverDate, termWeeks: loan.termWeeks, termMonths: loan.termMonths });
+    if (!newEnd) throw new BadRequestException(`Loan ${loan.loanNumber} has no term set`);
+
+    const weekly = !!(loan.termWeeks && loan.termWeeks > 0);
+    const calculator = this.loanCalculatorRegistry.resolve(weekly ? 'weekly_flat' : 'monthly_flat');
+    const calculation = calculator.calculate({
+      principal: Number(loan.principalAmount),
+      termCount: weekly ? (loan.termWeeks as number) : loan.termMonths,
+      annualInterestRate: Number(loan.interestRate),
+      processingFee: Number(loan.processingFee ?? 0),
+      startDate: handoverDate,
+    }, { installmentOverride: loan.weeklyAmount ? Number(loan.weeklyAmount) : undefined });
+
+    const regenerated = Math.round((calculation.totalPayable + Number(loan.processingFee ?? 0)) * 100);
+    if (regenerated !== Math.round(Number(loan.totalAmount) * 100)) {
+      throw new BadRequestException(
+        `The regenerated schedule totals ${(regenerated / 100).toFixed(2)} but the approved loan total is ${Number(loan.totalAmount).toFixed(2)}. ` +
+        'The loan terms no longer match; review the loan before handover.',
+      );
+    }
+    if (calculation.installments.length === 0) throw new BadRequestException('The schedule has no instalments');
+
+    await this.persistSchedule(em, loan, calculation.installments);
+    loan.startDate = handoverDate;
+    loan.endDate = newEnd;
+    loan.status = LoanStatus.ACTIVE;
+    return { firstDueDate: calculation.installments[0].dueDate.toISOString().slice(0, 10), installments: calculation.installments.length };
   }
 
   // ── findOne ───────────────────────────────────────────────────────────────
@@ -433,11 +480,17 @@ export class LoansService {
     }
 
     return this.loansRepo.manager.transaction(async (em) => {
-      const loan = await em.findOne(Loan, {
-        where: scope === undefined ? { id: loanId } : { id: loanId, tenantId: scope },
-        relations: ['bike'],
-        lock: { mode: 'pessimistic_write' },
-      });
+      // Lock only the loans row. findOne({ lock }) with relations or eager relations (Loan.client is eager)
+      // emits LEFT JOINs, and PostgreSQL refuses FOR UPDATE on the nullable side of an outer join.
+      const locked = await em.createQueryBuilder(Loan, 'l')
+        .select('l.id')
+        .where('l.id = :loanId', { loanId })
+        .andWhere(scope === undefined ? '1=1' : 'l.tenant_id = :scope', { scope })
+        .setLock('pessimistic_write')
+        .getOne();
+      if (!locked) throw new NotFoundException(`Loan #${loanId} not found`);
+      // The row is now locked by this transaction; load it with its relations.
+      const loan = await em.findOne(Loan, { where: { id: loanId }, relations: ['bike'] });
       if (!loan) throw new NotFoundException(`Loan #${loanId} not found`);
 
       if (dto.action === 'approve') {
@@ -450,6 +503,7 @@ export class LoansService {
           const live = await em.createQueryBuilder(Loan, 'l')
             .where('l.bike_id = :bikeId AND l.id <> :id', { bikeId, id: loan.id })
             .andWhere("l.status NOT IN ('CANCELLED','COMPLETED')")
+            .andWhere(`NOT EXISTS (SELECT 1 FROM recovery_cases rc WHERE rc.loan_id = l.id AND rc.status IN ('IN_CUSTODY','INSPECTED','SETTLEMENT_PREPARED','CLOSED'))`)
             .getCount();
           if (live === 0) {
             await em.update(Bike, { id: bikeId, status: BikeStatus.LOANED },

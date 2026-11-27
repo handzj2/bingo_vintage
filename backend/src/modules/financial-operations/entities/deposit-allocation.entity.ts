@@ -12,5 +12,8 @@ export class DepositAllocation {
   @Column({ name: 'allocation_type', length: 30, default: 'DOWN_PAYMENT' }) allocationType: string;
   @Column({ name: 'fin_txn_id', nullable: true }) finTxnId: number | null;
   @Column({ name: 'created_by_id', nullable: true }) createdById: number | null;
+  @Column({ name: 'released_at', type: 'timestamptz', nullable: true }) releasedAt: Date | null;
+  @Column({ name: 'released_by_id', nullable: true }) releasedById: number | null;
+  @Column({ name: 'release_reason', type: 'text', nullable: true }) releaseReason: string | null;
   @CreateDateColumn({ name: 'created_at' }) createdAt: Date;
 }

@@ -32,37 +32,38 @@ export class SchedulesController {
     @Query('type')      type?: string,
     @Query('severity')  severity?: string,
     @Query('unread')    unread?: string,
+    @Request() req?: AuthRequest,
   ) {
     return this.schedulesService.getAlerts({
       type,
       severity,
       unreadOnly: unread === 'true',
-    });
+    }, req?.user?.tenantId);
   }
 
   @Get('alerts/summary')
   @ApiOperation({ summary: 'Alert counts summary for dashboard' })
-  getAlertSummary() {
-    return this.schedulesService.getAlertSummary();
+  getAlertSummary(@Request() req: AuthRequest) {
+    return this.schedulesService.getAlertSummary(req.user?.tenantId);
   }
 
   @Patch('alerts/mark-all-read')
   @ApiOperation({ summary: 'Mark all alerts as read' })
-  markAllRead() {
-    return this.schedulesService.markAllRead();
+  markAllRead(@Request() req: AuthRequest) {
+    return this.schedulesService.markAllRead(req.user?.tenantId);
   }
 
   @Patch('alerts/:id/read')
   @ApiOperation({ summary: 'Mark alert as read' })
-  markRead(@Param('id', ParseIntPipe) id: number) {
-    return this.schedulesService.markAlertRead(id);
+  markRead(@Param('id', ParseIntPipe) id: number, @Request() req: AuthRequest) {
+    return this.schedulesService.markAlertRead(id, req.user?.tenantId);
   }
 
   @Patch('alerts/:id/resolve')
   @ApiOperation({ summary: 'Resolve an alert' })
   resolveAlert(@Param('id', ParseIntPipe) id: number, @Request() req: AuthRequest) {
     const who = req.user?.username || req.user?.email || 'system';
-    return this.schedulesService.resolveAlert(id, who);
+    return this.schedulesService.resolveAlert(id, who, req.user?.tenantId);
   }
 
   // Manual overdue scan trigger (admin)

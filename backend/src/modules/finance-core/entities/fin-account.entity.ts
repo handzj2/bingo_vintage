@@ -76,6 +76,13 @@ export class FinAccount {
   })
   currentBalance: number;
 
+  /** D1 gate: set when the accountant has confirmed this account. Journals cannot post to unconfirmed accounts. */
+  @Column({ name: 'confirmed_at', type: 'timestamptz', nullable: true })
+  confirmedAt: Date | null;
+
+  @Column({ name: 'confirmed_by_id', type: 'int', nullable: true })
+  confirmedById: number | null;
+
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;
 
