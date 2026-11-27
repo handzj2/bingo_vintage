@@ -147,7 +147,7 @@ export default function FinancialOpsPage() {
                       <td className="px-4 py-3">{t.type}</td>
                       <td className="px-4 py-3 text-right font-semibold">{fmt(t.amount)}</td>
                       <td className="px-4 py-3"><span className="text-xs font-bold px-2 py-0.5 rounded-lg bg-bv-hover">{t.status}</span></td>
-                      <td className="px-4 py-3 text-bv-meta">{t.txnDate || t.txn_date || '—'}</td>
+                      <td className="px-4 py-3 text-bv-meta">{t.txnDate || '—'}</td>
                       <td className="px-4 py-3 text-right whitespace-nowrap">
                         {t.status === 'PENDING_APPROVAL' && can('financial_operations.approve') && t.createdById !== user?.id && (
                           <>
