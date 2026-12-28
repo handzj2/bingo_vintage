@@ -120,6 +120,22 @@ export class AuthService {
       throw new UnauthorizedException('Account is deactivated. Contact your administrator.');
     }
 
+    // Organisation-level suspension (billing or admin)
+    if (user.tenantId) {
+      const tenantRows: any[] = await this.userRepository.manager.query(
+        `SELECT is_active FROM tenants WHERE id = $1 LIMIT 1`,
+        [user.tenantId],
+      );
+      const roleName = (user as any).roleRelation?.name ?? '';
+      const isSuper = ['superadmin', 'super_admin'].includes(String(roleName).toLowerCase());
+      if (!isSuper && tenantRows.length && tenantRows[0].is_active === false) {
+        throw new UnauthorizedException(
+          'ORGANISATION_SUSPENDED: This organisation is suspended. Contact your administrator or settle outstanding subscription fees.',
+        );
+      }
+    }
+
+
     const mustChange = user.mustChangePassword || loginViaOTP;
     const roleName   = user.roleRelation?.name ?? 'unknown';
 

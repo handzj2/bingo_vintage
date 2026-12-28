@@ -29,6 +29,7 @@ export default function SuperAdminLayout({ children }: { children: React.ReactNo
     { href: '/superadmin', label: 'Dashboard', icon: '⚡' },
     { href: '/superadmin/tenants', label: 'Tenants', icon: '🏢' },
     { href: '/superadmin/users', label: 'All Users', icon: '👥' },
+    { href: '/superadmin/billing', label: 'Billing', icon: '💳' },
     { href: '/superadmin/modules', label: 'Modules', icon: '🧩' },
     { href: '/superadmin/brand', label: 'Brand DNA', icon: '🎨' },
     { href: '/superadmin/audit', label: 'Audit Logs', icon: '📋' },

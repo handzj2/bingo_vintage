@@ -37,6 +37,7 @@ import { FinancialOperationsModule } from './modules/financial-operations/financ
 import { ReservationsModule } from './modules/reservations/reservations.module';
 import { RecoveryModule } from './modules/recovery/recovery.module';
 import { ModuleControlModule } from './modules/module-control/module-control.module';
+import { SubscriptionBillingModule } from './modules/subscription-billing/subscription-billing.module';
 
 @Module({
   imports: [
@@ -102,6 +103,7 @@ import { ModuleControlModule } from './modules/module-control/module-control.mod
     PermissionsModule, RolesModule, TenantsModule, SuperAdminModule,
     FinanceCoreModule, NotificationsModule, AttachmentsModule, FinancialOperationsModule, ReservationsModule, RecoveryModule,
     ModuleControlModule,
+    SubscriptionBillingModule,
   ],
 })
 export class AppModule implements NestModule {

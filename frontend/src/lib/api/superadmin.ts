@@ -19,4 +19,22 @@ export const superadminApi = {
   impersonate:        (data: { userId: number; tenantId: number; reason: string }) =>
     api.post('/superadmin/impersonate', data),
   getAuditLogs:       (page = 1) => api.get(`/superadmin/audit-logs?page=${page}`),
+
+  // Organisation subscription billing
+  billingDashboard:   () => api.get('/superadmin/billing/dashboard'),
+  listSubscriptions:  (params?: { status?: string; search?: string; overdueOnly?: boolean }) => {
+    const q = new URLSearchParams();
+    if (params?.status) q.set('status', params.status);
+    if (params?.search) q.set('search', params.search);
+    if (params?.overdueOnly) q.set('overdueOnly', 'true');
+    const qs = q.toString();
+    return api.get(`/superadmin/billing/subscriptions${qs ? `?${qs}` : ''}`);
+  },
+  getTenantBilling:   (tenantId: number) => api.get(`/superadmin/billing/subscriptions/tenant/${tenantId}`),
+  createSubscription: (data: any) => api.post('/superadmin/billing/subscriptions', data),
+  updateSubscription: (id: number, data: any) => api.patch(`/superadmin/billing/subscriptions/${id}`, data),
+  recordSubPayment:   (data: any) => api.post('/superadmin/billing/payments', data),
+  reverseSubPayment:  (id: number, reason: string) => api.post(`/superadmin/billing/payments/${id}/reverse`, { reason }),
+  suspendSubscription:(id: number, reason: string) => api.post(`/superadmin/billing/subscriptions/${id}/suspend`, { reason }),
+  reactivateSubscription:(id: number, reason: string) => api.post(`/superadmin/billing/subscriptions/${id}/reactivate`, { reason }),
 };

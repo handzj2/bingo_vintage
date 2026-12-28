@@ -60,14 +60,16 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
          u.must_change_password  AS "mustChangePassword",
          r.name                  AS "roleName",
          STRING_AGG(rp.permission_code, ',' ORDER BY rp.permission_code) AS "permCodes",
-         u.permissions                                                     AS "permOverrides"
+         u.permissions                                                     AS "permOverrides",
+         t.is_active                                                       AS "tenantIsActive"
        FROM   users u
        LEFT   JOIN roles r             ON r.id  = u.role_id
        LEFT   JOIN role_permissions rp ON rp.role_id = u.role_id
+       LEFT   JOIN tenants t           ON t.id  = u.tenant_id
        WHERE  u.id = $1
        GROUP  BY u.id, u.username, u.email, u.is_active,
                  u.role_id, u.tenant_id, u.branch_id,
-                 u.must_change_password, r.name, u.permissions`,
+                 u.must_change_password, r.name, u.permissions, t.is_active`,
       [payload.sub],
     );
 
@@ -86,6 +88,14 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       this.logger.warn(`User ${row.id} (${row.username}) has no tenant_id`);
       throw new UnauthorizedException(
         'ACCOUNT_SETUP: Your account is not assigned to a tenant. Contact your administrator.',
+      );
+    }
+
+    // Billing / organisation access: block operational users when tenant is inactive (includes billing suspension)
+    if (!isSuperAdmin && row.tenantId && row.tenantIsActive === false) {
+      this.logger.warn(`User ${row.id} blocked — tenant ${row.tenantId} is inactive/suspended`);
+      throw new UnauthorizedException(
+        'ORGANISATION_SUSPENDED: This organisation is suspended. Contact your administrator or settle outstanding subscription fees.',
       );
     }
 
