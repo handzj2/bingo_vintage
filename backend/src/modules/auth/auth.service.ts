@@ -13,6 +13,7 @@ import { User } from '../users/entities/user.entity';
 import { LoginDto, RegisterDto } from './dto/auth.dto';
 import * as bcrypt from 'bcrypt';
 import * as crypto from 'crypto';
+import { readRestrictionToken, restrictedException, restrictionFor, restrictionMessage } from './restriction.util';
 
 @Injectable()
 export class AuthService {
@@ -129,9 +130,7 @@ export class AuthService {
       const roleName = (user as any).roleRelation?.name ?? '';
       const isSuper = ['superadmin', 'super_admin'].includes(String(roleName).toLowerCase());
       if (!isSuper && tenantRows.length && tenantRows[0].is_active === false) {
-        throw new UnauthorizedException(
-          'ORGANISATION_SUSPENDED: This organisation is suspended. Contact your administrator or settle outstanding subscription fees.',
-        );
+        throw await restrictedException(this.userRepository.manager, user.tenantId, user.id);
       }
     }
 
@@ -161,6 +160,37 @@ export class AuthService {
         mustChangePassword: mustChange,
       },
     };
+  }
+
+  /** For the sign-in page: the current reason and the caller's own billing notices, re-read on every call. */
+  async restrictionStatus(token: string) {
+    const who = readRestrictionToken(token, process.env.JWT_SECRET);
+    const manager = this.userRepository.manager;
+    const [user] = who
+      ? await manager.query(`SELECT 1 FROM users WHERE id = $1 AND tenant_id = $2 AND is_active = true`, [who.userId, who.tenantId])
+      : [];
+    if (!user) return { valid: false, restricted: false };
+    const code = await restrictionFor(manager, who.tenantId);
+    if (!code) return { valid: true, restricted: false };
+    const notices = await manager.query(
+      `SELECT id, title, body, severity, created_at AS "createdAt", resolved_at AS "resolvedAt", resolution
+         FROM notifications
+        WHERE tenant_id = $1 AND user_id = $2 AND is_persistent AND dismissed_at IS NULL AND type LIKE 'BILLING\\_%'
+        ORDER BY (resolved_at IS NOT NULL), created_at DESC, id DESC`,
+      [who.tenantId, who.userId],
+    );
+    return { valid: true, restricted: true, code, message: await restrictionMessage(manager, who.tenantId, code), notices };
+  }
+
+  async restrictionDismiss(token: string, noticeId: number) {
+    const who = readRestrictionToken(token, process.env.JWT_SECRET);
+    if (!who) throw new UnauthorizedException('Sign in again to view your restriction notices');
+    await this.userRepository.manager.query(
+      `UPDATE notifications SET dismissed_at = NOW()
+        WHERE id = $1 AND tenant_id = $2 AND user_id = $3 AND dismissed_at IS NULL AND type LIKE 'BILLING\\_%'`,
+      [noticeId, who.tenantId, who.userId],
+    );
+    return { ok: true };
   }
 
   // ── Password Reset — Request (public, no auth) ────────────────────────────

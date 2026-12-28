@@ -2,7 +2,8 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { BillingAccessService } from '../billing-access.service';
 import { ReminderService } from '../reminder.service';
-import { DataSource } from 'typeorm';
+import { DataSource, QueryRunner } from 'typeorm';
+import { NoticeOutboxService } from '../../notifications/notice-outbox.service';
 
 /**
  * Background processing for organisation subscription billing.
@@ -17,7 +18,15 @@ export class BillingSchedulerJob {
     private readonly billingAccess: BillingAccessService,
     private readonly reminders: ReminderService,
     private readonly dataSource: DataSource,
+    private readonly outbox: NoticeOutboxService,
   ) {}
+
+  /** Redelivers any billing notice whose first delivery failed. Safe on several instances. */
+  @Cron(CronExpression.EVERY_5_MINUTES)
+  async handleNoticeRetries() {
+    const r = await this.outbox.dispatch();
+    if (r.delivered || r.failed) this.logger.log(`Notice outbox: delivered=${r.delivered} failed=${r.failed}`);
+  }
 
   @Cron(CronExpression.EVERY_30_MINUTES)
   async handleOverdueAndSuspend() {
@@ -52,23 +61,37 @@ export class BillingSchedulerJob {
     }
   }
 
+  // An advisory lock belongs to one database connection, so lock and unlock must use the same one
+  private readonly held = new Map<number, QueryRunner>();
+
   private async tryLock(key = this.LOCK_KEY): Promise<boolean> {
+    if (this.held.has(key)) return false;
+    const runner = this.dataSource.createQueryRunner();
     try {
-      const rows = await this.dataSource.query(
-        `SELECT pg_try_advisory_lock($1) AS ok`,
-        [key],
-      );
-      return !!rows?.[0]?.ok;
+      await runner.connect();
+      const rows = await runner.query(`SELECT pg_try_advisory_lock($1) AS ok`, [key]);
+      if (!rows?.[0]?.ok) {
+        await runner.release();
+        return false;
+      }
+      this.held.set(key, runner);
+      return true;
     } catch {
-      return true; // proceed if advisory locks unavailable
+      await runner.release().catch(() => undefined);
+      return false; // skip this run; the next one retries
     }
   }
 
   private async releaseLock(key = this.LOCK_KEY): Promise<void> {
+    const runner = this.held.get(key);
+    if (!runner) return;
+    this.held.delete(key);
     try {
-      await this.dataSource.query(`SELECT pg_advisory_unlock($1)`, [key]);
+      await runner.query(`SELECT pg_advisory_unlock($1)`, [key]);
     } catch {
-      /* ignore */
+      /* the lock goes with the connection */
+    } finally {
+      await runner.release();
     }
   }
 }

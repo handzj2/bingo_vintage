@@ -1,6 +1,8 @@
 // patch 2026-06-16T16:30: auto-hydrate token on init — fixes superadmin 401
 // src/lib/api/client.ts
 // fix: auto-append /api prefix — 2026-06-14
+import { clearRestrictionToken, storeRestrictionToken } from '@/lib/restriction';
+
 // Ensure /api prefix is always present regardless of how env var is set
 const _rawUrl = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000').replace(/\/+$/, '');
 const API_BASE_URL = _rawUrl.endsWith('/api') ? _rawUrl : `${_rawUrl}/api`;
@@ -47,6 +49,19 @@ class ApiClient {
       const contentType = res.headers.get('content-type') ?? '';
       const hasBody = res.status !== 204 && contentType.includes('application/json');
       const data = hasBody ? await res.json() : {};
+      if (typeof window !== 'undefined') {
+        // The organisation was restricted: keep the server's explanation and, for a session that
+        // was already open, send the user to the sign-in screen where it is shown.
+        if (!res.ok && typeof data.restriction === 'string') {
+          storeRestrictionToken(data.restriction);
+          if (!window.location.pathname.startsWith('/auth/login')) {
+            this.clearToken();
+            window.location.replace('/auth/login');
+          }
+        } else if (res.ok && endpoint === '/auth/login') {
+          clearRestrictionToken();
+        }
+      }
       // A successful write may have approved/rejected/closed something in a queue: tell the
       // sidebar / bell / work-queue to refetch instead of waiting for the 60s poll.
       if (res.ok && options.method && options.method !== 'GET' && typeof window !== 'undefined') {

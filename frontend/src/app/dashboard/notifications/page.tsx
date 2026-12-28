@@ -76,6 +76,14 @@ export default function NotificationsPage() {
                 <div className="flex justify-between gap-2">
                   <div>
                     <p className="font-bold text-sm text-bv-text">{n.title}</p>
+                    {(n.isPersistent ?? n.is_persistent) && (
+                      <p className="text-xs font-semibold uppercase tracking-wide text-bv-meta">
+                        {[
+                          (n.resolvedAt ?? n.resolved_at) ? `Resolved${n.resolution ? `: ${n.resolution}` : ''}` : null,
+                          (n.dismissedAt ?? n.dismissed_at) ? 'Closed by you' : 'Not yet closed',
+                        ].filter(Boolean).join(' \u00b7 ')}
+                      </p>
+                    )}
                     {n.body && <p className="text-sm text-bv-muted mt-0.5">{n.body}</p>}
                     <p className="text-xs text-bv-meta mt-1">{n.type} · {n.createdAt || n.created_at}</p>
                   </div>

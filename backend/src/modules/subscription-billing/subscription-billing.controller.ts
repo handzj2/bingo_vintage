@@ -107,9 +107,10 @@ export class SubscriptionBillingController {
   suspend(
     @Param('id', ParseIntPipe) id: number,
     @Body('reason') reason: string,
+    @Body('customerReason') customerReason: string,
     @Request() req: AuthRequest,
   ) {
-    return this.access.manualSuspend(id, reason || 'Manual suspension', req.user.id);
+    return this.access.manualSuspend(id, reason || 'Manual suspension', req.user.id, String(customerReason ?? '').trim().slice(0, 500));
   }
 
   @Post('subscriptions/:id/reactivate')

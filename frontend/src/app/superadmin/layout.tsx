@@ -1,6 +1,6 @@
 // superadmin/layout.tsx — platform shell (Module Control + Brand DNA nav)
 'use client';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import { useAuth } from '@/contexts/AuthContext';
 
@@ -8,6 +8,7 @@ export default function SuperAdminLayout({ children }: { children: React.ReactNo
   const { user, isLoading, logout } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
+  const [menuOpen, setMenuOpen] = useState(false);
 
   useEffect(() => {
     if (!isLoading && (!user || user.role !== 'superadmin')) {
@@ -30,14 +31,22 @@ export default function SuperAdminLayout({ children }: { children: React.ReactNo
     { href: '/superadmin/tenants', label: 'Tenants', icon: '🏢' },
     { href: '/superadmin/users', label: 'All Users', icon: '👥' },
     { href: '/superadmin/billing', label: 'Billing', icon: '💳' },
+    { href: '/superadmin/announcements', label: 'Announcements', icon: '📣' },
     { href: '/superadmin/modules', label: 'Modules', icon: '🧩' },
     { href: '/superadmin/brand', label: 'Brand DNA', icon: '🎨' },
     { href: '/superadmin/audit', label: 'Audit Logs', icon: '📋' },
   ];
 
   return (
-    <div className="min-h-screen bg-[var(--hj-deep-ink,#101820)] text-white flex">
-      <aside className="w-60 bg-[var(--bv-sidebar,#101820)] border-r border-gray-800 flex flex-col">
+    <div className="min-h-screen bg-[var(--hj-deep-ink,#101820)] text-white flex flex-col lg:flex-row">
+      <div className="lg:hidden flex items-center justify-between border-b border-gray-800 px-4 py-3">
+        <span className="text-sm font-black">Super Admin</span>
+        <button type="button" onClick={() => setMenuOpen((o) => !o)} aria-expanded={menuOpen}
+          aria-controls="sa-nav" className="h-11 rounded-lg border border-gray-700 px-4 text-sm font-semibold">
+          {menuOpen ? 'Close menu' : 'Menu'}
+        </button>
+      </div>
+      <aside id="sa-nav" className={`${menuOpen ? 'flex' : 'hidden'} lg:flex w-full lg:w-60 shrink-0 bg-[var(--bv-sidebar,#101820)] border-r border-gray-800 flex-col`}>
         <div className="px-5 py-5 border-b border-gray-800">
           <div className="flex items-center gap-2 mb-1">
             <div className="w-7 h-7 rounded-lg bg-[var(--bv-action,#0D5C4A)] flex items-center justify-center text-xs font-black">
@@ -89,7 +98,7 @@ export default function SuperAdminLayout({ children }: { children: React.ReactNo
         </div>
       </aside>
 
-      <main className="flex-1 overflow-auto">{children}</main>
+      <main className="flex-1 min-w-0 overflow-auto">{children}</main>
     </div>
   );
 }

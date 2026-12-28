@@ -5,6 +5,7 @@ import { SubscriptionReminder, ReminderStatus } from './entities/subscription-re
 import { OrganisationSubscription } from './entities/organisation-subscription.entity';
 import { SubscriptionInvoice } from './entities/subscription-invoice.entity';
 import { NotificationsService } from '../notifications/notifications.service';
+import { dueDeadlineInstant } from './billing-date.util';
 
 @Injectable()
 export class ReminderService {
@@ -24,8 +25,7 @@ export class ReminderService {
   /**
    * Claim and process due reminders. Idempotent via status transitions.
    */
-  async processDueReminders(limit = 50): Promise<{ sent: number; failed: number }> {
-    const now = new Date();
+  async processDueReminders(limit = 50, now = new Date()): Promise<{ sent: number; failed: number }> {
     let sent = 0;
     let failed = 0;
 
@@ -36,8 +36,13 @@ export class ReminderService {
       SET status = 'QUEUED', attempts = attempts + 1, updated_at = NOW()
       WHERE id IN (
         SELECT id FROM subscription_reminders
-        WHERE status = 'PENDING'
-          AND scheduled_for <= $1
+        WHERE scheduled_for <= $1
+          AND (
+            status = 'PENDING'
+            -- retry failures, and recover claims abandoned by a crashed worker
+            OR (status = 'FAILED' AND attempts < 10)
+            OR (status = 'QUEUED' AND updated_at < NOW() - INTERVAL '10 minutes')
+          )
         ORDER BY scheduled_for ASC
         LIMIT $2
         FOR UPDATE SKIP LOCKED
@@ -47,15 +52,21 @@ export class ReminderService {
       [now, limit],
     );
 
-    for (const row of due) {
+    // TypeORM returns [rows, count] for UPDATE ... RETURNING
+    const claimed: any[] = Array.isArray(due[0]) ? due[0] : due;
+
+    for (const row of claimed) {
       try {
-        await this.dispatchReminder(row);
-        await this.remRepo.update(row.id, {
-          status: 'SENT' as ReminderStatus,
-          sentAt: new Date(),
-          lastError: null,
-        });
-        sent += 1;
+        if (await this.dispatchReminder(row, now)) {
+          await this.remRepo.update(row.id, {
+            status: 'SENT' as ReminderStatus,
+            sentAt: new Date(),
+            lastError: null,
+          });
+          sent += 1;
+        } else {
+          await this.remRepo.update(row.id, { status: 'SKIPPED' as ReminderStatus });
+        }
       } catch (e: any) {
         this.logger.warn(`Reminder ${row.id} failed: ${e?.message}`);
         await this.remRepo.update(row.id, {
@@ -69,34 +80,52 @@ export class ReminderService {
     return { sent, failed };
   }
 
-  private async dispatchReminder(row: any) {
+  /** False means the reminder is no longer true and must not be shown. Throws when delivery fails. */
+  private async dispatchReminder(row: any, now: Date): Promise<boolean> {
     const sub = await this.subRepo.findOne({ where: { id: row.subscription_id } });
     const inv = await this.invRepo.findOne({ where: { id: row.invoice_id } });
-    if (!sub || !inv) {
-      await this.remRepo.update(row.id, { status: 'SKIPPED' as ReminderStatus });
-      return;
-    }
+    if (!sub || !inv) return false;
     // Skip if already paid
-    if (inv.status === 'PAID' || inv.status === 'VOID' || inv.status === 'REVERSED') {
-      await this.remRepo.update(row.id, { status: 'SKIPPED' as ReminderStatus });
-      return;
+    if (inv.status === 'PAID' || inv.status === 'VOID' || inv.status === 'REVERSED') return false;
+
+    if (/^([DH]-|DUE$)/.test(row.reminder_type)) {
+      // After an outage, do not announce "due in 48 hours" once the deadline or a later reminder has passed
+      if (now > dueDeadlineInstant(inv.dueDate)) return false;
+      const [newer] = await this.dataSource.query(
+        `SELECT 1 FROM subscription_reminders
+          WHERE invoice_id = $1 AND scheduled_for > $2 AND scheduled_for <= $3 LIMIT 1`,
+        [row.invoice_id, row.scheduled_for, now],
+      );
+      if (newer) return false;
     }
 
     const outstanding = Number(inv.amountDue) - Number(inv.amountPaid);
-    const title = `Subscription payment reminder (${row.reminder_type})`;
+    const title = reminderTitle(row.reminder_type);
     const body =
-      `Organisation subscription payment of ${sub.currency} ${Number(sub.amount).toLocaleString()} ` +
-      `is due on ${inv.dueDate}. Outstanding on this invoice: ${sub.currency} ${outstanding.toLocaleString()}. ` +
-      `Please arrange payment. Contact support if you need assistance.`;
+      `Invoice ${inv.invoiceNumber} is due on ${inv.dueDate}. ` +
+      `Outstanding: ${sub.currency} ${outstanding.toLocaleString('en-US')}. ` +
+      `Please arrange payment. Contact Bingo Vintage support if you need assistance.`;
 
-    await this.notifications.notifyAdmins({
+    await this.notifications.deliverToAdmins({
       tenantId: sub.tenantId,
       type: 'BILLING_REMINDER',
       title,
       body,
       linkPath: '/dashboard/billing',
+      persistent: true,
+      severity: 'warning',
+      eventKey: `reminder:${row.id}`,
       entityType: 'subscription_invoice',
       entityId: inv.id,
     });
+    return true;
   }
+}
+
+function reminderTitle(type: string): string {
+  const hours = /^H-(\d+)$/.exec(type);
+  if (hours) return `Subscription payment due in ${hours[1]} hours`;
+  const days = /^D-(\d+)$/.exec(type);
+  if (days) return `Subscription payment due in ${days[1]} days`;
+  return type === 'DUE' ? 'Subscription payment is due today' : 'Subscription payment reminder';
 }

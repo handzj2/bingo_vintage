@@ -9,7 +9,7 @@ import {
 } from '@nestjs/swagger';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { AuthService }   from './auth.service';
-import { LoginDto, RegisterDto } from './dto/auth.dto';
+import { LoginDto, RegisterDto, RestrictionStatusDto, RestrictionDismissDto } from './dto/auth.dto';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 
 /**
@@ -27,6 +27,20 @@ export class AuthController {
   @ApiOperation({ summary: 'Login with username/email + password' })
   async login(@Body() dto: LoginDto) {
     return this.authService.login(dto);
+  }
+
+  @Post('restriction-status')
+  @Throttle({ default: { ttl: 60000, limit: 30 } })
+  @ApiOperation({ summary: 'Current restriction reason for a previously refused, verified user' })
+  async restrictionStatus(@Body() dto: RestrictionStatusDto) {
+    return this.authService.restrictionStatus(dto.token);
+  }
+
+  @Post('restriction-dismiss')
+  @Throttle({ default: { ttl: 60000, limit: 30 } })
+  @ApiOperation({ summary: 'Close one of your own billing notices while restricted' })
+  async restrictionDismiss(@Body() dto: RestrictionDismissDto) {
+    return this.authService.restrictionDismiss(dto.token, dto.noticeId);
   }
 
   @Post('register')

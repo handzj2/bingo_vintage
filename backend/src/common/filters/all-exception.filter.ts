@@ -79,6 +79,10 @@ export class AllExceptionFilter implements ExceptionFilter {
         statusCode: status,
         code,
         message,
+        // Only set when a verified user is refused because their organisation is restricted
+        ...(exception instanceof HttpException && (exception.getResponse() as any)?.restriction
+          ? { restriction: (exception.getResponse() as any).restriction }
+          : {}),
         path:      request.url,
         timestamp: new Date().toISOString(),
         requestId,

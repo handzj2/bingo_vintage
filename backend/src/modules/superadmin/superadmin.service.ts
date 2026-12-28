@@ -10,6 +10,8 @@ import * as bcrypt from 'bcrypt';
 import { Tenant }    from '../tenants/entities/tenant.entity';
 import { User }      from '../users/entities/user.entity';
 import { Audit }     from '../audit/entities/audit-log.entity';
+import { NoticeOutboxService } from '../notifications/notice-outbox.service';
+import { RESTRICTION_TEXT } from '../auth/restriction.util';
 import { CreateTenantDto } from './dto/create-tenant.dto';
 import { ImpersonateDto }  from './dto/impersonate.dto';
 import { LoanProductTemplateService } from '../loan-products/loan-product-template.service';
@@ -24,6 +26,7 @@ export class SuperAdminService {
     private readonly dataSource: DataSource,
     private readonly jwtService: JwtService,
     private readonly loanProductTemplateService: LoanProductTemplateService,
+    private readonly outbox: NoticeOutboxService,
   ) {}
 
   // ── List all tenants with user counts ────────────────────────────────────
@@ -194,14 +197,34 @@ export class SuperAdminService {
   async setTenantStatus(id: number, isActive: boolean, superAdminId: number) {
     const tenant = await this.tenantRepo.findOne({ where: { id } });
     if (!tenant) throw new NotFoundException('Tenant not found');
-    await this.tenantRepo.update(id, { isActive });
-    await this.auditRepo.save(this.auditRepo.create({
-      action:      isActive ? 'SUPERADMIN_ACTIVATE_TENANT' : 'SUPERADMIN_DEACTIVATE_TENANT',
-      tableName:   'tenants',
-      recordId:    id,
-      user:        String(superAdminId),
-      description: `Tenant ${tenant.name} ${isActive ? 'activated' : 'deactivated'}`,
-    }));
+    await this.dataSource.transaction(async em => {
+      await em.update(Tenant, id, { isActive });
+      const audit = await em.save(Audit, em.create(Audit, {
+        action:      isActive ? 'SUPERADMIN_ACTIVATE_TENANT' : 'SUPERADMIN_DEACTIVATE_TENANT',
+        tableName:   'tenants',
+        recordId:    id,
+        user:        String(superAdminId),
+        description: `Tenant ${tenant.name} ${isActive ? 'activated' : 'deactivated'}`,
+      }));
+      if (tenant.isActive === isActive) return; // nothing changed for the organisation
+      await this.outbox.enqueue(em, {
+        tenantId: id,
+        eventKey: `${isActive ? 'restored' : 'restricted'}:${audit.id}`,
+        resolve: [{
+          types: isActive ? ['BILLING_SUSPENDED'] : ['BILLING_REACTIVATED'],
+          resolution: isActive ? 'Access restored' : 'Access restricted again',
+        }],
+        notice: {
+          type:     isActive ? 'BILLING_REACTIVATED' : 'BILLING_SUSPENDED',
+          title:    isActive ? 'Account restored' : 'Bingo Vintage has restricted your account',
+          body:     isActive ? 'Bingo Vintage has restored your organisation’s access.' : RESTRICTION_TEXT.DEACTIVATED,
+          severity: isActive ? 'success' : 'danger',
+          entityType: 'tenant',
+          entityId: id,
+        },
+      });
+    });
+    await this.outbox.dispatch();
     return { success: true, isActive };
   }
 

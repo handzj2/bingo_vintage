@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
+import RestrictionPanel from '@/components/notices/RestrictionPanel';
 import { useAuth } from '@/contexts/AuthContext';
 import Link from 'next/link';
 import {
@@ -118,6 +119,7 @@ function LoginPageInner() {
   const [otpError, setOtpError]   = useState('');
   const [vehicle, setVehicle]     = useState(0);
   const { login } = useAuth();
+  const [restriction, setRestriction] = useState('');
   const searchParams = useSearchParams();
   const pwChanged = searchParams.get('passwordChanged') === '1';
 
@@ -126,7 +128,12 @@ function LoginPageInner() {
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault(); setLoading(true);
     try { await login(creds); toast.success('Welcome back!'); }
-    catch (err: any) { toast.error(err.message || 'Invalid credentials'); }
+    catch (err: any) {
+      const msg: string = err.message || 'Invalid credentials';
+      // A restriction must not vanish like a toast
+      if (msg.includes('ORGANISATION_SUSPENDED')) setRestriction(msg.replace('ORGANISATION_SUSPENDED: ', ''));
+      else toast.error(msg);
+    }
     finally { setLoading(false); }
   };
 
@@ -272,6 +279,8 @@ function LoginPageInner() {
 
               {/* ── PASSWORD FORM ──────────────────────────────── */}
               {tab === 'password' && (
+                <>
+                <RestrictionPanel fallback={restriction} />
                 <form onSubmit={handleLogin}>
                   <div style={{ marginBottom: 18 }}>
                     <label style={{ display: 'block', fontSize: 13, fontWeight: 700, color: '#374151', marginBottom: 7 }}>Username</label>
@@ -307,6 +316,7 @@ function LoginPageInner() {
                     Have an OTP?{' '}<button type="button" onClick={() => setTab('otp')} style={{ background: 'none', border: 'none', color: '#2563eb', fontWeight: 700, cursor: 'pointer', fontSize: 13 }}>Use it here</button>
                   </p>
                 </form>
+                </>
               )}
 
               {/* ── OTP FORM ───────────────────────────────────── */}

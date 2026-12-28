@@ -318,25 +318,31 @@ export class SubscriptionService {
     sub: OrganisationSubscription,
     invoice: SubscriptionInvoice,
   ) {
-    const offsets: number[] = sub.reminderOffsets ?? [7, 3, 1, 0];
+    // 48 and 24 hours before the deadline are always sent, timed to the hour. Other offsets are whole days.
+    const offsets = [...new Set<number>([...(sub.reminderOffsets ?? [7, 3, 1, 0]), 2, 1])];
     const due = parseDateOnly(invoice.dueDate);
+    const deadline = dueDeadlineInstant(invoice.dueDate);
 
     for (const offset of offsets) {
+      const hourly = offset === 1 || offset === 2;
       const scheduled = new Date(due.getTime() - offset * 24 * 60 * 60 * 1000);
-      // Schedule at start of Kampala day for the reminder day
-      const scheduledFor = new Date(
-        Date.UTC(
-          scheduled.getUTCFullYear(),
-          scheduled.getUTCMonth(),
-          scheduled.getUTCDate(),
-          6,
-          0,
-          0,
-        ) - 3 * 60 * 60 * 1000,
-      ); // ~09:00 Kampala
+      // Day reminders go out at 06:00 UTC-3h, i.e. 06:00 Kampala
+      const scheduledFor = hourly
+        ? new Date(deadline.getTime() - offset * 24 * 60 * 60 * 1000)
+        : new Date(
+            Date.UTC(
+              scheduled.getUTCFullYear(),
+              scheduled.getUTCMonth(),
+              scheduled.getUTCDate(),
+              6,
+              0,
+              0,
+            ) - 3 * 60 * 60 * 1000,
+          );
 
-      const type =
-        offset > 0 ? `D-${offset}` : offset === 0 ? 'DUE' : `OVERDUE${offset}`;
+      const type = hourly
+        ? `H-${offset * 24}`
+        : offset > 0 ? `D-${offset}` : offset === 0 ? 'DUE' : `OVERDUE${offset}`;
       const idem = `rem:${invoice.id}:${type}`;
 
       const exists = await em.findOne(SubscriptionReminder, {

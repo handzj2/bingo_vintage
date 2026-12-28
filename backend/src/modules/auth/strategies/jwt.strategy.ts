@@ -6,6 +6,7 @@ import { ConfigService }       from '@nestjs/config';
 import { InjectRepository }    from '@nestjs/typeorm';
 import { Repository }          from 'typeorm';
 import { User }                from '../../users/entities/user.entity';
+import { restrictedException } from '../restriction.util';
 
 /**
  * PHASE 4.1 — Role-Aware Branch Enforcement
@@ -94,9 +95,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     // Billing / organisation access: block operational users when tenant is inactive (includes billing suspension)
     if (!isSuperAdmin && row.tenantId && row.tenantIsActive === false) {
       this.logger.warn(`User ${row.id} blocked — tenant ${row.tenantId} is inactive/suspended`);
-      throw new UnauthorizedException(
-        'ORGANISATION_SUSPENDED: This organisation is suspended. Contact your administrator or settle outstanding subscription fees.',
-      );
+      throw await restrictedException(this.userRepo.manager, row.tenantId, row.userId ?? row.id);
     }
 
     const roleName: string = row.roleName ?? payload.roleName ?? 'unknown';
@@ -147,6 +146,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       tenantId: row.tenantId,
       branchId: row.branchId ?? null,   // null is valid for admin/super_admin/auditor
       mustChangePassword: row.mustChangePassword ?? false,
+      impersonator: payload.impersonator ?? null,
     };
   }
 }

@@ -7,7 +7,9 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { usePathname, useRouter } from 'next/navigation';
+import { api } from '@/lib/api/client';
 import { useAuth } from '@/contexts/AuthContext';
 import { X, ChevronRight, ChevronLeft, Compass } from 'lucide-react';
 
@@ -99,11 +101,18 @@ export default function GuidedTour() {
 
   useEffect(() => {
     if (!user) return;
-    const done = localStorage.getItem(STORAGE_KEY);
-    if (!done) {
-      const t = setTimeout(() => setOpen(true), 600);
-      return () => clearTimeout(t);
-    }
+    if (localStorage.getItem(STORAGE_KEY)) return;
+    // Never open by itself over important messages: wait for a visit with none outstanding.
+    let cancelled = false;
+    const t = setTimeout(async () => {
+      const res = await api.get<any[]>('/notifications/persistent');
+      if (cancelled || !res.success || !Array.isArray(res.data)) return;
+      if (res.data.every((n) => n.resolvedAt ?? n.resolved_at)) setOpen(true);
+    }, 600);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
   }, [user]);
 
   useEffect(() => {
@@ -141,14 +150,16 @@ export default function GuidedTour() {
     setIdx((i) => i - 1);
   };
 
-  return (
+  // Portal: the dashboard card uses backdrop-filter, which would otherwise pin this "fixed" box
+  // to the bottom of the page content, off screen.
+  return createPortal(
     <div
-      className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-4 bg-black/40"
+      className="fixed bottom-20 right-4 z-[60] w-[calc(100vw-2rem)] max-w-sm lg:bottom-4"
       role="dialog"
-      aria-modal="true"
+      aria-modal="false"
       aria-labelledby="tour-title"
     >
-      <div className="w-full max-w-md bg-white border border-gray-200 shadow-lg rounded-lg p-5 text-left">
+      <div className="max-h-[45vh] w-full overflow-y-auto bg-white border border-gray-300 shadow-xl rounded-lg p-4 text-left">
         <div className="flex items-start justify-between gap-3 mb-3">
           <div className="flex items-center gap-2 text-gray-800">
             <Compass className="w-5 h-5 text-blue-800 flex-shrink-0" />
@@ -200,6 +211,7 @@ export default function GuidedTour() {
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

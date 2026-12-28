@@ -6,7 +6,12 @@ import {
   Logger,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, DataSource, In, Not } from 'typeorm';
+import { Repository, DataSource, EntityManager, In, IsNull, Not } from 'typeorm';
+import {
+  SubscriptionCreditMovement,
+  CreditMovementType,
+} from './entities/subscription-credit-movement.entity';
+import { assertLedgerMatches, cents, creditLots, total } from './credit-ledger';
 import {
   OrganisationSubscription,
   SubscriptionStatus,
@@ -29,6 +34,8 @@ import {
   graceEndsInstant,
   toDateOnlyString,
 } from './billing-date.util';
+import { NoticeOutboxService } from '../notifications/notice-outbox.service';
+import { contiguousPaidThrough } from './coverage.util';
 import { RecordSubscriptionPaymentDto, ReversePaymentDto } from './dto/record-payment.dto';
 
 @Injectable()
@@ -49,18 +56,71 @@ export class SubscriptionPaymentService {
     private readonly subscriptionService: SubscriptionService,
     private readonly billingAccess: BillingAccessService,
     private readonly dataSource: DataSource,
+    private readonly outbox: NoticeOutboxService,
   ) {}
 
   async recordPayment(dto: RecordSubscriptionPaymentDto, actorUserId: number) {
+    const result = await this.postPayment(dto, actorUserId);
+    // The notices were written with the money; delivery happens after commit and is retried if it fails
+    await this.outbox.dispatch();
+    return result;
+  }
+
+  private async queuePaymentNotice(em: EntityManager, pay: SubscriptionPayment) {
+    if (pay.status !== 'COMPLETED') return;
+    const paid = await em.find(SubscriptionInvoice, {
+      where: { subscriptionId: pay.subscriptionId, status: 'PAID' as InvoiceStatus },
+    });
+    await this.outbox.enqueue(em, {
+      tenantId: pay.tenantId,
+      eventKey: `payment:${pay.id}`,
+      resolve: [
+        { types: ['BILLING_REMINDER', 'BILLING_OVERDUE'], resolution: 'Paid', entityIds: paid.map((i) => i.id) },
+      ],
+      notice: {
+        type: 'BILLING_PAYMENT_RECEIVED',
+        title: 'Payment received',
+        body: `Bingo Vintage recorded your payment of ${pay.currency} ${Number(pay.amount).toLocaleString('en-US')} dated ${pay.paymentDate}.`,
+        linkPath: '/dashboard/billing',
+        severity: 'success',
+        entityType: 'subscription_payment',
+        entityId: pay.id,
+      },
+    });
+  }
+
+  private async postPayment(dto: RecordSubscriptionPaymentDto, actorUserId: number) {
     if (dto.amount <= 0) throw new BadRequestException('Amount must be positive');
 
     return this.dataSource.transaction(async (em) => {
+      let sub: OrganisationSubscription | null = null;
+      if (dto.subscriptionId) {
+        sub = await em.findOne(OrganisationSubscription, {
+          where: { id: dto.subscriptionId, tenantId: dto.tenantId },
+          lock: { mode: 'pessimistic_write' },
+        });
+      } else {
+        sub = await em.findOne(OrganisationSubscription, {
+          where: {
+            tenantId: dto.tenantId,
+            status: Not(In(['CANCELLED', 'EXPIRED'] as SubscriptionStatus[])),
+          },
+          lock: { mode: 'pessimistic_write' },
+        });
+      }
+      if (!sub) throw new NotFoundException('No active subscription for this organisation');
+
       // Idempotency
       if (dto.idempotencyKey) {
         const prior = await em.findOne(SubscriptionPayment, {
           where: { idempotencyKey: dto.idempotencyKey },
         });
-        if (prior) return { payment: prior, allocations: [], renewed: false, reactivated: false };
+        if (prior) {
+          if (prior.tenantId !== dto.tenantId) {
+            throw new ConflictException('Idempotency key already used');
+          }
+          return { payment: prior, allocations: [], renewed: false, reactivated: false };
+        }
       }
 
       if (dto.transactionRef) {
@@ -74,20 +134,10 @@ export class SubscriptionPaymentService {
         }
       }
 
-      let sub: OrganisationSubscription | null = null;
-      if (dto.subscriptionId) {
-        sub = await em.findOne(OrganisationSubscription, {
-          where: { id: dto.subscriptionId, tenantId: dto.tenantId },
-        });
-      } else {
-        sub = await em.findOne(OrganisationSubscription, {
-          where: {
-            tenantId: dto.tenantId,
-            status: Not(In(['CANCELLED', 'EXPIRED'] as SubscriptionStatus[])),
-          },
-        });
+      if (dto.currency && dto.currency !== sub.currency) {
+        throw new BadRequestException(`Payment currency must be ${sub.currency}`);
       }
-      if (!sub) throw new NotFoundException('No active subscription for this organisation');
+      await assertLedgerMatches(em, sub);
 
       const payment = em.create(SubscriptionPayment, {
         tenantId: dto.tenantId,
@@ -154,13 +204,13 @@ export class SubscriptionPaymentService {
         remaining -= allocAmt;
       }
 
-      // Overpayment → unapplied credit
-      if (remaining > 0.001) {
-        sub.unappliedCredit = Number(sub.unappliedCredit) + remaining;
+      // Overpayment → credit, tagged with the payment it came from
+      if (cents(remaining) > 0) {
+        await this.addMovement(em, sub, 'CREATED', savedPay.id, null, cents(remaining), actorUserId);
       }
 
       // Apply any existing credit to still-open invoices
-      await this.applyCredit(em, sub);
+      await this.applyCredit(em, sub, actorUserId);
 
       // Recalculate outstanding
       await this.subscriptionService.recalculateOutstanding(sub.id, em);
@@ -168,6 +218,12 @@ export class SubscriptionPaymentService {
         where: { id: sub.id },
       });
       if (!refreshed) throw new NotFoundException('Subscription disappeared');
+
+      // Coverage is recomputed on every payment, including partial ones
+      refreshed.paidThroughDate = contiguousPaidThrough(
+        await em.find(SubscriptionInvoice, { where: { subscriptionId: sub.id } }),
+      );
+      await em.save(OrganisationSubscription, refreshed);
 
       let renewed = false;
       let reactivated = false;
@@ -180,14 +236,17 @@ export class SubscriptionPaymentService {
         },
       });
 
-      if (stillOpen === 0 && Number(refreshed.outstandingBalance) <= 0.001) {
+      // Decided BEFORE the next invoice is issued: that invoice is not yet a debt that keeps access closed
+      const settled = stillOpen === 0 && Number(refreshed.outstandingBalance) <= 0.001;
+      const wasSuspended = sub.status === 'SUSPENDED';
+
+      if (settled) {
         // Mark paid-through and generate next invoice
         const lastPaid = await em.findOne(SubscriptionInvoice, {
           where: { subscriptionId: sub.id, status: 'PAID' },
           order: { dueDate: 'DESC' },
         });
         if (lastPaid) {
-          refreshed.paidThroughDate = lastPaid.periodEnd;
           const nextDue = computeNextDueDate(
             lastPaid.dueDate,
             refreshed.frequency,
@@ -232,11 +291,7 @@ export class SubscriptionPaymentService {
       }
 
       // Reactivation only when fully settled and was suspended
-      if (
-        stillOpen === 0 &&
-        Number(refreshed.outstandingBalance) <= 0.001 &&
-        (sub.status === 'SUSPENDED' || refreshed.status === 'SUSPENDED')
-      ) {
+      if (settled && wasSuspended) {
         await this.billingAccess.reactivateAfterSettlement(
           em,
           refreshed,
@@ -257,6 +312,7 @@ export class SubscriptionPaymentService {
           reason: dto.notes ?? null,
         }),
       );
+      await this.queuePaymentNotice(em, savedPay);
 
       return {
         payment: savedPay,
@@ -269,10 +325,30 @@ export class SubscriptionPaymentService {
     });
   }
 
-  private async applyCredit(em: any, sub: OrganisationSubscription) {
-    let credit = Number(sub.unappliedCredit);
-    if (credit <= 0) return;
+  private async addMovement(
+    em: EntityManager,
+    sub: OrganisationSubscription,
+    movementType: CreditMovementType,
+    paymentId: number | null,
+    invoiceId: number | null,
+    amountCents: number,
+    actorUserId: number,
+  ) {
+    await em.save(SubscriptionCreditMovement, em.create(SubscriptionCreditMovement, {
+      tenantId: sub.tenantId,
+      subscriptionId: sub.id,
+      paymentId,
+      invoiceId,
+      movementType,
+      amount: amountCents / 100,
+      currency: sub.currency,
+      createdBy: actorUserId,
+    }));
+  }
 
+  /** Spends credit oldest lot first; each use stays linked to its source payment. */
+  private async applyCredit(em: EntityManager, sub: OrganisationSubscription, actorUserId: number) {
+    const lots = await creditLots(em, sub.id);
     const open = await em.find(SubscriptionInvoice, {
       where: {
         subscriptionId: sub.id,
@@ -282,21 +358,27 @@ export class SubscriptionPaymentService {
     });
 
     for (const inv of open) {
-      if (credit <= 0) break;
-      const need = Number(inv.amountDue) - Number(inv.amountPaid);
-      if (need <= 0) continue;
-      const use = Math.min(credit, need);
-      inv.amountPaid = Number(inv.amountPaid) + use;
-      if (inv.amountPaid >= Number(inv.amountDue) - 0.001) {
-        inv.status = 'PAID';
-        inv.paidAt = new Date();
-      } else {
-        inv.status = 'PARTIALLY_PAID';
+      for (const [paymentId, available] of lots) {
+        const use = Math.min(available, cents(inv.amountDue) - cents(inv.amountPaid));
+        if (use <= 0) continue;
+        lots.set(paymentId, available - use);
+        await this.addMovement(em, sub, 'APPLIED', paymentId, inv.id, -use, actorUserId);
+        if (paymentId !== null) {
+          await em.save(SubscriptionPaymentAllocation, em.create(SubscriptionPaymentAllocation, {
+            paymentId, invoiceId: inv.id, amount: use / 100,
+          }));
+        }
+        inv.amountPaid = (cents(inv.amountPaid) + use) / 100;
+        if (cents(inv.amountPaid) >= cents(inv.amountDue)) {
+          inv.status = 'PAID';
+          inv.paidAt = new Date();
+        } else {
+          inv.status = 'PARTIALLY_PAID';
+        }
+        await em.save(SubscriptionInvoice, inv);
       }
-      await em.save(SubscriptionInvoice, inv);
-      credit -= use;
     }
-    sub.unappliedCredit = credit;
+    sub.unappliedCredit = total(lots) / 100;
     await em.save(OrganisationSubscription, sub);
   }
 
@@ -305,19 +387,42 @@ export class SubscriptionPaymentService {
     dto: ReversePaymentDto,
     actorUserId: number,
   ) {
-    return this.dataSource.transaction(async (em) => {
-      const pay = await em.findOne(SubscriptionPayment, {
+    const result = await this.dataSource.transaction(async (em) => {
+      let pay = await em.findOne(SubscriptionPayment, {
         where: { id: paymentId },
       });
       if (!pay) throw new NotFoundException('Payment not found');
+      const sub = await em.findOne(OrganisationSubscription, {
+        where: { id: pay.subscriptionId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!sub) throw new NotFoundException('Subscription not found');
+      // Re-read now that we hold the lock: another reversal may have just finished
+      pay = await em.findOneOrFail(SubscriptionPayment, { where: { id: paymentId } });
       if (pay.status === 'REVERSED') {
         throw new BadRequestException('Payment already reversed');
       }
 
       // Reverse allocations
       const allocs = await em.find(SubscriptionPaymentAllocation, {
-        where: { paymentId: pay.id, reversedAt: null as any },
+        where: { paymentId: pay.id, reversedAt: IsNull() },
       });
+      await assertLedgerMatches(em, sub);
+      const lots = await creditLots(em, sub.id);
+      const unspent = lots.get(pay.id) ?? 0;
+      const unallocated = cents(pay.amount) - allocs.reduce((t, a) => t + cents(a.amount), 0);
+      // Pre-ledger overpayments cannot be traced, so never guess
+      if (unallocated !== unspent) {
+        throw new ConflictException(
+          'This payment created credit before lineage was recorded; it needs a manual adjustment',
+        );
+      }
+      if (unspent > 0) {
+        await this.addMovement(em, sub, 'REVERSED', pay.id, null, -unspent, actorUserId);
+        await em.update(OrganisationSubscription, sub.id, {
+          unappliedCredit: (total(lots) - unspent) / 100,
+        });
+      }
       for (const a of allocs) {
         a.reversedAt = new Date();
         await em.save(SubscriptionPaymentAllocation, a);
@@ -326,7 +431,7 @@ export class SubscriptionPaymentService {
           where: { id: a.invoiceId },
         });
         if (inv && inv.status !== 'VOID' && inv.status !== 'REVERSED') {
-          inv.amountPaid = Math.max(0, Number(inv.amountPaid) - Number(a.amount));
+          inv.amountPaid = Math.max(0, cents(inv.amountPaid) - cents(a.amount)) / 100;
           if (inv.amountPaid <= 0.001) {
             inv.status = inv.paidAt ? 'ISSUED' : 'ISSUED';
             inv.paidAt = null;
@@ -371,6 +476,34 @@ export class SubscriptionPaymentService {
         em,
       );
 
+      // Reversal must also restate the next deadline and status
+      const after = await em.findOneOrFail(OrganisationSubscription, {
+        where: { id: pay.subscriptionId },
+      });
+      const oldestOpen = await em.findOne(SubscriptionInvoice, {
+        where: {
+          subscriptionId: after.id,
+          status: In(['ISSUED', 'PARTIALLY_PAID', 'OVERDUE'] as InvoiceStatus[]),
+        },
+        order: { dueDate: 'ASC' },
+      });
+      if (oldestOpen && ['ACTIVE', 'PAYMENT_DUE', 'OVERDUE'].includes(after.status)) {
+        const nextDueAt = dueDeadlineInstant(oldestOpen.dueDate);
+        await em.update(OrganisationSubscription, after.id, {
+          nextDueAt,
+          status: nextDueAt.getTime() < Date.now() ? 'OVERDUE' : 'PAYMENT_DUE',
+        });
+      }
+
+      // Reversal must also pull coverage back
+      await em.update(OrganisationSubscription, pay.subscriptionId, {
+        paidThroughDate: contiguousPaidThrough(
+          await em.find(SubscriptionInvoice, {
+            where: { subscriptionId: pay.subscriptionId },
+          }),
+        ),
+      });
+
       await em.save(
         Audit,
         em.create(Audit, {
@@ -384,7 +517,33 @@ export class SubscriptionPaymentService {
         }),
       );
 
+      await this.outbox.enqueue(em, {
+        tenantId: pay.tenantId,
+        eventKey: `reversal:${pay.id}`,
+        resolve: [
+          {
+            types: ['BILLING_PAYMENT_RECEIVED'],
+            resolution: 'Payment reversed',
+            eventKey: `payment:${pay.id}`,
+          },
+        ],
+        notice: {
+          type: 'BILLING_PAYMENT_REVERSED',
+          title: 'Payment reversed',
+          // The reversal reason is an internal note and is deliberately not shown to the organisation
+          body: `Bingo Vintage reversed the payment of ${pay.currency} ${Number(pay.amount).toLocaleString('en-US')} dated ${pay.paymentDate}. Check your billing page for the balance now due.`,
+          linkPath: '/dashboard/billing',
+          severity: 'danger',
+          entityType: 'subscription_payment',
+          entityId: pay.id,
+        },
+      });
+
       return { success: true, paymentId: pay.id };
     });
+    await this.outbox.dispatch();
+    // Apply the overdue rules now instead of waiting for the next scheduled run, which also retries it
+    await this.billingAccess.processOverdueAndSuspend().catch(() => undefined);
+    return result;
   }
 }
