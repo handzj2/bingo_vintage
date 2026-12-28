@@ -12,6 +12,16 @@ import {
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import {
+  SubscriptionFrequency,
+  SubscriptionStatus,
+} from '../entities/organisation-subscription.entity';
+
+/** Statuses allowed at creation time only. */
+export type CreateSubscriptionStatus = Extract<
+  SubscriptionStatus,
+  'DRAFT' | 'PENDING_ACTIVATION' | 'ACTIVE'
+>;
 
 export class CreateSubscriptionDto {
   @ApiProperty()
@@ -33,7 +43,7 @@ export class CreateSubscriptionDto {
 
   @ApiProperty({ enum: ['MONTHLY', 'QUARTERLY', 'SEMI_ANNUAL', 'ANNUAL', 'CUSTOM'] })
   @IsIn(['MONTHLY', 'QUARTERLY', 'SEMI_ANNUAL', 'ANNUAL', 'CUSTOM'])
-  frequency: 'MONTHLY' | 'QUARTERLY' | 'SEMI_ANNUAL' | 'ANNUAL' | 'CUSTOM';
+  frequency: SubscriptionFrequency;
 
   @ApiPropertyOptional()
   @IsOptional()
@@ -87,5 +97,5 @@ export class CreateSubscriptionDto {
   @ApiPropertyOptional({ enum: ['DRAFT', 'ACTIVE', 'PENDING_ACTIVATION'] })
   @IsOptional()
   @IsIn(['DRAFT', 'ACTIVE', 'PENDING_ACTIVATION'])
-  status?: string;
+  status?: CreateSubscriptionStatus;
 }

@@ -171,8 +171,8 @@ export class SubscriptionService {
     }
 
     const nextDueAt = dueDeadlineInstant(dto.firstDueDate);
-    const status: SubscriptionStatus =
-      dto.status === 'ACTIVE' || !dto.status ? 'ACTIVE' : dto.status;
+    // DTO only allows DRAFT | PENDING_ACTIVATION | ACTIVE; default ACTIVE
+    const status: SubscriptionStatus = dto.status ?? 'ACTIVE';
 
     const sub = this.subRepo.create({
       tenantId: dto.tenantId,
@@ -249,8 +249,9 @@ export class SubscriptionService {
     if (dto.paymentMethods !== undefined) sub.paymentMethods = dto.paymentMethods;
     if (dto.agreementRef !== undefined) sub.agreementRef = dto.agreementRef;
     if (dto.notes !== undefined) sub.notes = dto.notes;
-    if (dto.status !== undefined && ['CANCELLED', 'EXPIRED', 'ACTIVE', 'DRAFT'].includes(dto.status)) {
-      sub.status = dto.status as SubscriptionStatus;
+    if (dto.status !== undefined) {
+      // DTO already restricts to DRAFT | ACTIVE | CANCELLED | EXPIRED
+      sub.status = dto.status;
     }
     sub.updatedBy = actorUserId;
 
