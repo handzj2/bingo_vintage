@@ -546,4 +546,70 @@ export class SubscriptionPaymentService {
     await this.billingAccess.processOverdueAndSuspend().catch(() => undefined);
     return result;
   }
+
+
+  /**
+   * Super Admin correction of payment metadata only.
+   * Never changes amount, allocations, or invoice balances — use reverse + re-record for that.
+   */
+  async updatePaymentMetadata(
+    paymentId: number,
+    dto: {
+      transactionRef?: string;
+      receiptRef?: string;
+      notes?: string;
+      paymentDate?: string;
+      reason: string;
+    },
+    actorUserId: number,
+  ) {
+    return this.dataSource.transaction(async (em) => {
+      const pay = await em.findOne(SubscriptionPayment, {
+        where: { id: paymentId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!pay) throw new NotFoundException('Payment not found');
+      if (pay.status === 'REVERSED') {
+        throw new BadRequestException('Cannot edit a reversed payment');
+      }
+
+      const before = {
+        transactionRef: pay.transactionRef,
+        receiptRef: pay.receiptRef,
+        notes: pay.notes,
+        paymentDate: pay.paymentDate,
+      };
+
+      if (dto.transactionRef !== undefined) pay.transactionRef = dto.transactionRef;
+      if (dto.receiptRef !== undefined) pay.receiptRef = dto.receiptRef;
+      if (dto.notes !== undefined) pay.notes = dto.notes;
+      if (dto.paymentDate !== undefined) pay.paymentDate = dto.paymentDate as any;
+
+      await em.save(SubscriptionPayment, pay);
+
+      await em.query(
+        `INSERT INTO audit (action, table_name, record_id, "user", tenant_id, description, reason, old_values, new_values, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW())`,
+        [
+          'SUBSCRIPTION_PAYMENT_META_UPDATED',
+          'subscription_payments',
+          pay.id,
+          String(actorUserId),
+          pay.tenantId,
+          'Subscription payment metadata corrected by Super Admin',
+          dto.reason,
+          JSON.stringify(before),
+          JSON.stringify({
+            transactionRef: pay.transactionRef,
+            receiptRef: pay.receiptRef,
+            notes: pay.notes,
+            paymentDate: pay.paymentDate,
+          }),
+        ],
+      );
+
+      return { payment: pay, message: 'Payment details updated' };
+    });
+  }
+
 }

@@ -412,17 +412,27 @@ export class SubscriptionService {
         COUNT(*) FILTER (WHERE status = 'ACTIVE')::int AS active,
         COUNT(*) FILTER (WHERE status IN ('PAYMENT_DUE','OVERDUE'))::int AS payment_due,
         COUNT(*) FILTER (WHERE status = 'OVERDUE')::int AS overdue,
-        COUNT(*) FILTER (WHERE status = 'SUSPENDED')::int AS suspended,
-        COALESCE(SUM(outstanding_balance) FILTER (WHERE status NOT IN ('CANCELLED','EXPIRED')), 0)::numeric AS total_outstanding,
-        COALESCE(SUM(amount) FILTER (WHERE status IN ('ACTIVE','PAYMENT_DUE','OVERDUE')), 0)::numeric AS expected_cycle
+        COUNT(*) FILTER (WHERE status = 'SUSPENDED')::int AS suspended
       FROM organisation_subscriptions
     `);
 
-    const collected = await this.dataSource.query(`
-      SELECT COALESCE(SUM(amount), 0)::numeric AS collected
+    // Financial totals are grouped by currency. Never add unlike currencies together.
+    const subscriptionTotals = await this.dataSource.query(`
+      SELECT UPPER(currency) AS currency,
+        COALESCE(SUM(amount) FILTER (WHERE status IN ('ACTIVE','PAYMENT_DUE','OVERDUE')), 0)::numeric AS expected,
+        COALESCE(SUM(outstanding_balance) FILTER (WHERE status NOT IN ('CANCELLED','EXPIRED')), 0)::numeric AS outstanding
+      FROM organisation_subscriptions
+      GROUP BY UPPER(currency)
+      ORDER BY UPPER(currency)
+    `);
+
+    const collectedTotals = await this.dataSource.query(`
+      SELECT UPPER(currency) AS currency, COALESCE(SUM(amount), 0)::numeric AS collected
       FROM subscription_payments
       WHERE status = 'COMPLETED'
         AND payment_date >= date_trunc('month', NOW() AT TIME ZONE 'Africa/Kampala')::date
+      GROUP BY UPPER(currency)
+      ORDER BY UPPER(currency)
     `);
 
     const dueToday = await this.dataSource.query(`
@@ -442,12 +452,30 @@ export class SubscriptionService {
     `);
 
     const s = rows[0] || {};
+    const expectedByCurrency = subscriptionTotals.map((r: any) => ({
+      currency: String(r.currency || 'USD'),
+      total: Number(r.expected || 0),
+    }));
+    const outstandingByCurrency = subscriptionTotals.map((r: any) => ({
+      currency: String(r.currency || 'USD'),
+      total: Number(r.outstanding || 0),
+    }));
+    const collectedByCurrency = collectedTotals.map((r: any) => ({
+      currency: String(r.currency || 'USD'),
+      total: Number(r.collected || 0),
+    }));
+
     return {
       totalSubscribed: s.total_subscribed ?? 0,
       active: s.active ?? 0,
-      paymentsExpected: parseFloat(s.expected_cycle ?? '0'),
-      paymentsCollected: parseFloat(collected[0]?.collected ?? '0'),
-      outstandingBalances: parseFloat(s.total_outstanding ?? '0'),
+      // Legacy scalar fields retained for existing API consumers. New billing UI uses
+      // currency-separated totals below and never presents these mixed-currency sums.
+      paymentsExpected: expectedByCurrency.reduce((sum, r) => sum + r.total, 0),
+      paymentsCollected: collectedByCurrency.reduce((sum, r) => sum + r.total, 0),
+      outstandingBalances: outstandingByCurrency.reduce((sum, r) => sum + r.total, 0),
+      expectedByCurrency,
+      collectedByCurrency,
+      outstandingByCurrency,
       paymentsDueToday: dueToday[0]?.c ?? 0,
       overdueAccounts: s.overdue ?? 0,
       suspendedOrganisations: s.suspended ?? 0,

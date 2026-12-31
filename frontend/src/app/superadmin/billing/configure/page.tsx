@@ -12,7 +12,7 @@ export default function ConfigureSubscriptionPage() {
   const [error, setError] = useState('');
   const [form, setForm] = useState({
     tenantId: '',
-    amount: '150000',
+    amount: '',
     currency: 'UGX',
     frequency: 'MONTHLY',
     startDate: new Date().toISOString().slice(0, 10),
@@ -72,7 +72,7 @@ export default function ConfigureSubscriptionPage() {
         </Link>
         <h1 className="text-xl font-bold text-white mt-2">Configure subscription</h1>
         <p className="text-sm text-bv-meta mt-1">
-          Set commercial terms once. The platform manages due dates, reminders, and access.
+          Set commercial terms for this platform subscription. New subscriptions default to USD; existing records retain their stored currency.
         </p>
       </div>
 
