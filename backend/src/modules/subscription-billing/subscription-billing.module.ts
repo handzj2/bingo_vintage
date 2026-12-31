@@ -5,6 +5,7 @@ import { SubscriptionInvoice } from './entities/subscription-invoice.entity';
 import { SubscriptionPayment } from './entities/subscription-payment.entity';
 import { SubscriptionPaymentAllocation } from './entities/subscription-payment-allocation.entity';
 import { SubscriptionReminder } from './entities/subscription-reminder.entity';
+import { SubscriptionCreditMovement } from './entities/subscription-credit-movement.entity';
 import { Audit } from '../audit/entities/audit-log.entity';
 import { SubscriptionService } from './subscription.service';
 import { SubscriptionPaymentService } from './subscription-payment.service';
@@ -27,6 +28,7 @@ import { SuperAdminModule } from '../superadmin/superadmin.module';
       SubscriptionPayment,
       SubscriptionPaymentAllocation,
       SubscriptionReminder,
+      SubscriptionCreditMovement,
       Audit,
     ]),
     forwardRef(() => ModuleControlModule),

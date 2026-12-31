@@ -22,6 +22,7 @@ import { UpdateSubscriptionDto } from './dto/update-subscription.dto';
 import {
   RecordSubscriptionPaymentDto,
   ReversePaymentDto,
+  UpdateSubscriptionPaymentMetaDto,
 } from './dto/record-payment.dto';
 
 @ApiTags('Subscription Billing')
@@ -100,6 +101,17 @@ export class SubscriptionBillingController {
     @Request() req: AuthRequest,
   ) {
     return this.payments.reversePayment(id, dto, req.user.id);
+  }
+
+
+  @Patch('payments/:id/metadata')
+  @ApiOperation({ summary: 'Edit payment reference fields only (not amount). Audited.' })
+  updatePaymentMeta(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: UpdateSubscriptionPaymentMetaDto,
+    @Request() req: AuthRequest,
+  ) {
+    return this.payments.updatePaymentMetadata(id, dto, req.user.id);
   }
 
   @Post('subscriptions/:id/suspend')

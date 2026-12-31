@@ -77,3 +77,35 @@ export class ReversePaymentDto {
   @Length(3, 500)
   reason: string;
 }
+
+
+/** Super Admin only: correct reference fields — does not change amount or allocations. */
+export class UpdateSubscriptionPaymentMetaDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @Length(1, 128)
+  transactionRef?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @Length(1, 128)
+  receiptRef?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @Length(0, 2000)
+  notes?: string;
+
+  @ApiPropertyOptional({ example: '2026-01-12' })
+  @IsOptional()
+  @IsDateString()
+  paymentDate?: string;
+
+  @ApiProperty({ description: 'Why this correction is being made' })
+  @IsString()
+  @Length(3, 500)
+  reason: string;
+}

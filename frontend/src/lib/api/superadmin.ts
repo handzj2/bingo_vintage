@@ -35,6 +35,7 @@ export const superadminApi = {
   updateSubscription: (id: number, data: any) => api.patch(`/superadmin/billing/subscriptions/${id}`, data),
   recordSubPayment:   (data: any) => api.post('/superadmin/billing/payments', data),
   reverseSubPayment:  (id: number, reason: string) => api.post(`/superadmin/billing/payments/${id}/reverse`, { reason }),
+  updateSubPaymentMeta:(id: number, data: any) => api.patch(`/superadmin/billing/payments/${id}/metadata`, data),
   suspendSubscription:(id: number, reason: string) => api.post(`/superadmin/billing/subscriptions/${id}/suspend`, { reason }),
   reactivateSubscription:(id: number, reason: string) => api.post(`/superadmin/billing/subscriptions/${id}/reactivate`, { reason }),
 };
